@@ -1088,7 +1088,8 @@ def parse_args() -> argparse.Namespace:
                         help="G8-T4 idle rule: before every segment wait "
                              "until no other compute process is on the "
                              "GPU; after the residency pass fail closed if "
-                             "one appeared or (surface < 64 MiB) R_eff < "
+                             "one appeared or (reviewed full-residency "
+                             "workload, surface < 64 MiB) R_eff < "
                              "99.9 %% of the surface / auto stride != 1")
     parser.add_argument("--no-dram-faults", action="store_true",
                         help="G8 SRAM-only campaign: no DRAM faults, only "
@@ -1203,13 +1204,17 @@ def other_gpu_apps(snapshot: dict, device_uuid: str,
 
 
 def residency_idle_failures(others: list[str], r_eff_bits: float,
-                            surface_bits: int, stride: int) -> list[str]:
+                            surface_bits: int, stride: int, *,
+                            require_full_residency: bool = True) -> list[str]:
     """G8-T4 idle rule at the gate (user rule 2026-10-04): a co-tenant
-    during the residency pass shrinks R_eff and so n_cache."""
+    during the residency pass shrinks R_eff and so n_cache. G9 engines
+    whose excluded execution workspace competes for L2 are explicitly
+    reviewed as partially resident: they still require no co-tenant and
+    a valid map, without assuming surface size alone guarantees hits."""
     failures = []
     if others:
         failures.append(f"other compute app(s) on the GPU: {others}")
-    if surface_bits <= IDLE_SURFACE_LIMIT_BITS:
+    if require_full_residency and surface_bits <= IDLE_SURFACE_LIMIT_BITS:
         if r_eff_bits < IDLE_R_EFF_FRACTION * surface_bits:
             failures.append(f"R_eff {r_eff_bits / surface_bits:.4f} of a "
                             "surface that is fully resident when idle")
@@ -1737,7 +1742,9 @@ def execute_segment(args: argparse.Namespace, contract: dict,
                     other_gpu_apps(cotenancy_snapshot(args.device),
                                    device_uuid,
                                    own_pids=frozenset({process.pid})),
-                    rmap.r_eff, r_nominal * 8, checks["values"]["stride"])
+                    rmap.r_eff, r_nominal * 8, checks["values"]["stride"],
+                    require_full_residency=workload_entry.get(
+                        "cache_idle_full_residency", True))
                 if idle_failures:
                     raise RuntimeError("G8 idle rule: residency pass not on "
                                        "an idle GPU (fail-closed): "
@@ -1779,6 +1786,8 @@ def execute_segment(args: argparse.Namespace, contract: dict,
                 "residency_map_json": str(residency_prefix) + "_residency.json",
                 "residency_map_bin_sha256": rmap.meta["bin_sha256"],
                 "self_checks": checks["values"],
+                "idle_full_residency_required": workload_entry.get(
+                    "cache_idle_full_residency", True),
                 "cache_work_output": str(cache_work_output),
                 "cache_work_sha256": sha256(cache_work_output),
                 "cache_sites_total": n_cache * trials,
@@ -2918,6 +2927,12 @@ def self_test() -> int:
     assert residency_idle_failures(["x"], full, full, 1)
     big = 93867728 * 8      # ViT-B: never fully resident, no R_eff rule
     assert residency_idle_failures([], big * 0.79, big, 64) == []
+    # G9: the non-injected FP32 workspace still uses L2; no co-tenant
+    # is allowed, but a small injection surface need not be fully cached.
+    assert residency_idle_failures([], full * 0.86, full, 64,
+                                  require_full_residency=False) == []
+    assert residency_idle_failures(["x"], full * 0.86, full, 64,
+                                  require_full_residency=False)
     assert fault_mode(argparse.Namespace(cache_ber=None)) == "dram_only"
     assert fault_mode(argparse.Namespace(cache_ber=1e-7,
                                          no_dram_faults=True)) == "sram_only"

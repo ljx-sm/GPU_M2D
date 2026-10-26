@@ -610,6 +610,9 @@ WORKLOADS = {
     # table. PLACEHOLDER (R = 0): accepts only --bootstrap.
     "g9n_imagenet1k_resnet50_w16a8": {
         "resident_bytes_nominal": 0,
+        # Excluded workspace still competes for L2; use measured R_eff.
+        "cache_idle_full_residency": False,
+        "surface_excludes": ("trt-internal-56",),
         "levels": [
             {"level": "L1", "ber": 1e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
             {"level": "L2", "ber": 5e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
@@ -629,6 +632,9 @@ WORKLOADS = {
     # table. PLACEHOLDER (R = 0): accepts only --bootstrap.
     "g9n_imagenet1k_vit_base_patch16_224_w4a8": {
         "resident_bytes_nominal": 0,
+        # Excluded workspace still competes for L2; use measured R_eff.
+        "cache_idle_full_residency": False,
+        "surface_excludes": ("trt-internal-52",),
         "levels": [
             {"level": "L1", "ber": 1e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
             {"level": "L2", "ber": 5e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
@@ -648,6 +654,9 @@ WORKLOADS = {
     # table. PLACEHOLDER (R = 0): accepts only --bootstrap.
     "g9n_imagenet1k_vit_base_patch16_224_w16a8": {
         "resident_bytes_nominal": 0,
+        # Excluded workspace still competes for L2; use measured R_eff.
+        "cache_idle_full_residency": False,
+        "surface_excludes": ("trt-internal-52",),
         "levels": [
             {"level": "L1", "ber": 1e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
             {"level": "L2", "ber": 5e-07, "bits": 0, "s": 0, "d": 0, "t": 0},

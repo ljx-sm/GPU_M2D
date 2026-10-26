@@ -178,9 +178,11 @@ EXCLUDES: dict[str, tuple[str, ...]] = {
 # G9 native-equivalent surface (user decision 2026-10-24), PER ENGINE: a
 # native INT4/INT16 kernel dequantizes in registers, so the regions that
 # exist only because TensorRT 8.6 has no such kernel and the plugin's
-# expanded weights are computed in FP32 are NOT injected; every region a
-# native engine also has (INT4/INT16 words AND their FP32 scales, the INT8
-# layers' weights/biases, TensorRT's control block, the bindings) stays.
+# expanded weights are computed in FP32 are NOT injected. The established
+# policy excludes the whole execution workspace (including mixed compute
+# temporaries); it does not reconstruct a native kernel's activation
+# scratch byte by byte. Persistent INT4/INT16 words AND their FP32 scales,
+# other weights/biases/constants, retained control state and bindings stay.
 # Each entry is bound to its engine's sha256 and the allocation sizes of
 # its bootstrap registry (fail-closed: allocation ids are engine-specific).
 # keep_prefix: allocation -> (kept bytes N, full size): only [0, N) stays.
@@ -207,6 +209,44 @@ NATIVE_SURFACE: dict[str, dict] = {
                      "trt-internal-35": 27_824_640},
         "keep_prefix": {"trt-internal-2": (22_528, 41_472)},
     },
+    # Measured separately from the mixed W4A8 engine above. These three
+    # all-plugin engines have no separate FP32-tactic index allocation or
+    # appended control tail: only the 2 KiB context helper, the packed
+    # weights/scales, and the execution workspace follow the constant pool.
+    # Retain the constant pool (biases, normalization/embedding data, etc.)
+    # and helper in full; match the established whole-workspace policy.
+    # The omitted workspace still competes for L2 during execution: clean
+    # idle-GPU probes show partial residency even for a <64 MiB surface.
+    # Do not apply G7's empirical full-residency idle heuristic to these
+    # engines; GPU exclusivity and all map validity checks still apply.
+    # Evidence: artifacts/g9_intprec/native/surface_review/<model>_<precision>/.
+    "g9n_imagenet1k_resnet50_w16a8": {
+        "engine_sha256":
+            "1e4df57a24400c050a8ccf4470044c33bfb76161f78be11c48f8c6a860a57fe9",
+        "excludes": {"trt-internal-56": 29_028_864},
+        "keep_prefix": {},
+        "cache_idle_full_residency": False,
+        "retained_sizes": {"trt-internal-0": 310_176,
+                           "trt-internal-1": 2_048},
+    },
+    "g9n_imagenet1k_vit_base_patch16_224_w4a8": {
+        "engine_sha256":
+            "8083913efde266d847cd647678141cf904cef630626ecf0c7a2ceaa8fbb05e7e",
+        "excludes": {"trt-internal-52": 16_094_720},
+        "keep_prefix": {},
+        "cache_idle_full_residency": False,
+        "retained_sizes": {"trt-internal-0": 1_433_288,
+                           "trt-internal-1": 2_048},
+    },
+    "g9n_imagenet1k_vit_base_patch16_224_w16a8": {
+        "engine_sha256":
+            "8c6e7e2316e936a6c2ef96f8cc86559976e438021d4404c81ef1545aaa363b8c",
+        "excludes": {"trt-internal-52": 16_094_720},
+        "keep_prefix": {},
+        "cache_idle_full_residency": False,
+        "retained_sizes": {"trt-internal-0": 1_433_288,
+                           "trt-internal-1": 2_048},
+    },
 }
 
 
@@ -227,6 +267,9 @@ def surface_scoping(workload: str, engine_sha: str,
             f"{engine_sha[:12]}... -- re-derive it")
     sizes = dict(spec["excludes"])
     sizes.update({a: full for a, (_, full) in spec["keep_prefix"].items()})
+    # Guard the persistent constants/helper as well as the excluded block;
+    # plugin allocation order may vary, but these engine regions must not.
+    sizes.update(spec.get("retained_sizes", {}))
     return (tuple(sorted(spec["excludes"])),
             {a: n for a, (n, _) in spec["keep_prefix"].items()}, sizes)
 
@@ -322,9 +365,11 @@ def effective_r(boot: dict, boot_path: Path,
         die(f"allocation registry {registry} sums to {total:,} B but the "
             f"bootstrap measured {r_full:,} B -- per-allocation sizes "
             "cannot be subtracted fail-closed")
-    missing = [alloc for alloc in (*excludes, *keep_prefix) if alloc not in sizes]
+    missing = [alloc for alloc in set((*excludes, *keep_prefix,
+                                      *(expected_sizes or {})))
+               if alloc not in sizes]
     if missing:
-        die(f"excluded allocation(s) {missing} absent from {registry}")
+        die(f"surface-scoping allocation(s) {sorted(missing)} absent from {registry}")
     for alloc, size in (expected_sizes or {}).items():
         if sizes[alloc] != size:
             die(f"{alloc} is {sizes[alloc]:,} B in {registry}, the surface "
@@ -464,9 +509,13 @@ def render_entry(workload: str, display: str, r_bytes: int, levels: list[dict],
             f'    "{workload}": {{',
             f'        "resident_bytes_nominal": {r_bytes:,}'.replace(",", "_") + ",",
         ]
+        idle_full = NATIVE_SURFACE.get(workload, {}).get("cache_idle_full_residency", True)
+        if not idle_full:
+            out.append('        # Excluded workspace still competes for L2; use measured R_eff.')
+            out.append('        "cache_idle_full_residency": False,')
         if excludes:
             out.append('        "surface_excludes": ('
-                       + ", ".join(f'"{alloc}"' for alloc in excludes) + "),")
+                       + ", ".join(f'"{alloc}"' for alloc in excludes) + ",),")
         if keep_prefix:
             out.append('        "surface_keep_prefix": {'
                        + ", ".join(f'"{a}": {n:_}' for a, n in sorted(keep_prefix.items()))
@@ -530,7 +579,7 @@ def render_entry(workload: str, display: str, r_bytes: int, levels: list[dict],
     ]
     if excludes:
         out.append('        "surface_excludes": ('
-                   + ", ".join(f'"{alloc}"' for alloc in excludes) + "),")
+                   + ", ".join(f'"{alloc}"' for alloc in excludes) + ",),")
     out.append('        "levels": [')
     out += level_lines(levels)
     out.append("        ],")
@@ -677,6 +726,7 @@ def main() -> int:
             f"pa_pages={snap.get('pa_pages')}, rows={snap.get('rows')}")
 
     excludes, keep_prefix, expected_sizes = surface_scoping(workload, engine_sha)
+    idle_full = NATIVE_SURFACE.get(workload, {}).get("cache_idle_full_residency", True)
     r_eff, r_full, excluded_bytes = effective_r(boot, boot_path, excludes,
                                                 keep_prefix, expected_sizes)
     if excludes or keep_prefix:
@@ -698,6 +748,8 @@ def main() -> int:
             die(f"already-frozen surface_keep_prefix "
                 f"{frozen_now.get('surface_keep_prefix', {})} != required "
                 f"{keep_prefix} -- re-derive and re-confirm manually")
+        if frozen_now.get("cache_idle_full_residency", True) != idle_full:
+            die("already-frozen cache idle policy differs from the reviewed engine policy")
         frozen_levels = frozen_now["levels"]
         if (len(frozen_levels) != len(levels) or
                 [e["level"] for e in frozen_levels] != [e["level"] for e in levels] or
@@ -757,6 +809,8 @@ def main() -> int:
         die("frozen surface_excludes does not match the EXCLUDES table")
     if dict(entry.get("surface_keep_prefix", {})) != keep_prefix:
         die("frozen surface_keep_prefix does not match the NATIVE_SURFACE table")
+    if entry.get("cache_idle_full_residency", True) != idle_full:
+        die("frozen cache idle policy does not match the NATIVE_SURFACE table")
     print(f"freeze VERIFIED: workload={workload} R={r_eff:,} B "
           f"({r_eff * 8:,} bits)"
           + (f" -- injection surface of the full {r_full:,} B residency "
