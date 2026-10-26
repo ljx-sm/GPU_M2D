@@ -582,89 +582,203 @@ WORKLOADS = {
             {"level": "L7", "ber": 1e-05, "bits": 0, "s": 0, "d": 0, "t": 0},
         ],
     },
-    # G9 native-equivalent surface (user decision 2026-10-24): the SAME
-    # resnet50 W4A8 engine as g9i_imagenet1k_resnet50_w4a8, injection
-    # surface WITHOUT the regions that exist only because TensorRT 8.6
-    # computes the packed weights in FP32 (execution scratch, FP32-tactic
-    # control data); freeze_g7v2_workload.py writes the per-engine
-    # surface_excludes / surface_keep_prefix from its NATIVE_SURFACE
-    # table. PLACEHOLDER (R = 0): accepts only --bootstrap.
+    # G9 integer-precision study (user decision 2026-10-23): ResNet-50
+    # W4A8 engine, weights packed by the M2DPackedWeight
+    # plugin (tools/g9_intprec/build_intprec_engine.py),
+    # DRAM + SRAM at rho = 10 on the G7-v2 seven-level ladder
+    # L1..L7 = 1e-7, 5e-7, 1e-6, 3e-6, 5e-6, 7e-6, 1e-5.
+    # R was MEASURED by the bootstrap run
+    # artifacts/g9_intprec/native/bootstrap/run_bootstrap_gpu0_1792837390747312206
+    # (engine /data1/luojx/g7_models/resnet50/w4a8.engine,
+    # sha256 ec71322b25d6...,
+    # snapshot allocations=39, pa_pages=24, rows=54)
+    # and the seven levels derived from it; every literal is an
+    # EXHAUSTIVE-solver literal. Frozen in place by
+    # tools/g7_prep/freeze_g7v2_workload.py; cache_alloc_classes
+    # are added by its --alloc-classes-root mode.
+    # NATIVE-EQUIVALENT SURFACE (user decision 2026-10-24): the
+    # measured FULL residency R=44,325,800 B minus the
+    # FP32-compute-only regions (27,862,528 B,
+    # freeze_g7v2_workload.py NATIVE_SURFACE:
+    # trt-internal-1, trt-internal-35, trt-internal-2 beyond byte 22,528) = 16,463,272 B.
     "g9n_imagenet1k_resnet50_w4a8": {
-        "resident_bytes_nominal": 0,
+        # G8 cache-flip lifetime classes of the TRT-internal allocations
+        # (derive_alloc_classes.py rule over the VERIFIED DRAM-only
+        # evidence run(s) run_L7_gpu0_1792837487672051366 under
+        # artifacts/g9_intprec/native/evidence/campaign:
+        # read-only = every restore_check `exact`); bindings (TENSOR:*)
+        # are engine-written by definition.
+        "cache_alloc_classes": {
+            "read_only": ('trt-internal-0', 'trt-internal-10', 'trt-internal-11', 'trt-internal-12', 'trt-internal-13', 'trt-internal-14', 'trt-internal-15', 'trt-internal-16', 'trt-internal-17', 'trt-internal-18', 'trt-internal-19', 'trt-internal-2', 'trt-internal-20', 'trt-internal-21', 'trt-internal-22', 'trt-internal-23', 'trt-internal-24', 'trt-internal-25', 'trt-internal-26', 'trt-internal-27', 'trt-internal-28', 'trt-internal-29', 'trt-internal-3', 'trt-internal-30', 'trt-internal-31', 'trt-internal-32', 'trt-internal-33', 'trt-internal-34', 'trt-internal-4', 'trt-internal-5', 'trt-internal-6', 'trt-internal-7', 'trt-internal-8', 'trt-internal-9'),
+            "engine_written": (),
+        },
+        "resident_bytes_nominal": 16_463_272,
+        "surface_excludes": ("trt-internal-1", "trt-internal-35"),
+        "surface_keep_prefix": {"trt-internal-2": 22_528},
         "levels": [
-            {"level": "L1", "ber": 1e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L2", "ber": 5e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L3", "ber": 1e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L4", "ber": 3e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L5", "ber": 5e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L6", "ber": 7e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L7", "ber": 1e-05, "bits": 0, "s": 0, "d": 0, "t": 0},
+            {"level": "L1", "ber": 1e-07, "bits": 13, "s": 5, "d": 1, "t": 2},
+            {"level": "L2", "ber": 5e-07, "bits": 66, "s": 26, "d": 8, "t": 8},
+            {"level": "L3", "ber": 1e-06, "bits": 132, "s": 50, "d": 17,
+             "t": 16},
+            {"level": "L4", "ber": 3e-06, "bits": 395, "s": 148, "d": 50,
+             "t": 49},
+            {"level": "L5", "ber": 5e-06, "bits": 659, "s": 247, "d": 83,
+             "t": 82},
+            {"level": "L6", "ber": 7e-06, "bits": 922, "s": 347, "d": 115,
+             "t": 115},
+            {"level": "L7", "ber": 1e-05, "bits": 1317, "s": 494, "d": 164,
+             "t": 165},
         ],
     },
-    # G9 native-equivalent surface (user decision 2026-10-24): the SAME
-    # resnet50 W16A8 engine as g9i_imagenet1k_resnet50_w16a8, injection
-    # surface WITHOUT the regions that exist only because TensorRT 8.6
-    # computes the packed weights in FP32 (execution scratch, FP32-tactic
-    # control data); freeze_g7v2_workload.py writes the per-engine
-    # surface_excludes / surface_keep_prefix from its NATIVE_SURFACE
-    # table. PLACEHOLDER (R = 0): accepts only --bootstrap.
+    # G9 integer-precision study (user decision 2026-10-23): ResNet-50
+    # W16A8 engine, weights packed by the M2DPackedWeight
+    # plugin (tools/g9_intprec/build_intprec_engine.py),
+    # DRAM + SRAM at rho = 10 on the G7-v2 seven-level ladder
+    # L1..L7 = 1e-7, 5e-7, 1e-6, 3e-6, 5e-6, 7e-6, 1e-5.
+    # R was MEASURED by the bootstrap run
+    # artifacts/g9_intprec/native/bootstrap/run_bootstrap_gpu0_1792855681541033848
+    # (engine /data1/luojx/g7_models/resnet50/w16a8.engine,
+    # sha256 1e4df57a2440...,
+    # snapshot allocations=60, pa_pages=48, rows=87)
+    # and the seven levels derived from it; every literal is an
+    # EXHAUSTIVE-solver literal. Frozen in place by
+    # tools/g7_prep/freeze_g7v2_workload.py; cache_alloc_classes
+    # are added by its --alloc-classes-root mode.
+    # NATIVE-EQUIVALENT SURFACE (user decision 2026-10-24): the
+    # measured FULL residency R=81,059,368 B minus the
+    # FP32-compute-only regions (29,028,864 B,
+    # freeze_g7v2_workload.py NATIVE_SURFACE:
+    # trt-internal-56) = 52,030,504 B.
     "g9n_imagenet1k_resnet50_w16a8": {
-        "resident_bytes_nominal": 0,
+        # G8 cache-flip lifetime classes of the TRT-internal allocations
+        # (derive_alloc_classes.py rule over the VERIFIED DRAM-only
+        # evidence run(s) run_L7_gpu0_1792855757917520973 under
+        # artifacts/g9_intprec/native/evidence/campaign:
+        # read-only = every restore_check `exact`); bindings (TENSOR:*)
+        # are engine-written by definition.
+        "cache_alloc_classes": {
+            "read_only": ('trt-internal-0', 'trt-internal-1', 'trt-internal-10', 'trt-internal-11', 'trt-internal-12', 'trt-internal-13', 'trt-internal-14', 'trt-internal-15', 'trt-internal-16', 'trt-internal-17', 'trt-internal-18', 'trt-internal-19', 'trt-internal-2', 'trt-internal-20', 'trt-internal-21', 'trt-internal-22', 'trt-internal-23', 'trt-internal-24', 'trt-internal-25', 'trt-internal-26', 'trt-internal-27', 'trt-internal-28', 'trt-internal-29', 'trt-internal-3', 'trt-internal-30', 'trt-internal-31', 'trt-internal-32', 'trt-internal-33', 'trt-internal-34', 'trt-internal-35', 'trt-internal-36', 'trt-internal-37', 'trt-internal-38', 'trt-internal-39', 'trt-internal-4', 'trt-internal-40', 'trt-internal-41', 'trt-internal-42', 'trt-internal-43', 'trt-internal-44', 'trt-internal-45', 'trt-internal-46', 'trt-internal-47', 'trt-internal-48', 'trt-internal-49', 'trt-internal-5', 'trt-internal-50', 'trt-internal-51', 'trt-internal-52', 'trt-internal-53', 'trt-internal-54', 'trt-internal-55', 'trt-internal-6', 'trt-internal-7', 'trt-internal-8', 'trt-internal-9'),
+            "engine_written": (),
+        },
+        "resident_bytes_nominal": 52_030_504,
         # Excluded workspace still competes for L2; use measured R_eff.
         "cache_idle_full_residency": False,
         "surface_excludes": ("trt-internal-56",),
         "levels": [
-            {"level": "L1", "ber": 1e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L2", "ber": 5e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L3", "ber": 1e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L4", "ber": 3e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L5", "ber": 5e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L6", "ber": 7e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L7", "ber": 1e-05, "bits": 0, "s": 0, "d": 0, "t": 0},
+            {"level": "L1", "ber": 1e-07, "bits": 42, "s": 17, "d": 5, "t": 5},
+            {"level": "L2", "ber": 5e-07, "bits": 208, "s": 78, "d": 26,
+             "t": 26},
+            {"level": "L3", "ber": 1e-06, "bits": 416, "s": 156, "d": 52,
+             "t": 52},
+            {"level": "L4", "ber": 3e-06, "bits": 1249, "s": 469, "d": 156,
+             "t": 156},
+            {"level": "L5", "ber": 5e-06, "bits": 2081, "s": 781, "d": 260,
+             "t": 260},
+            {"level": "L6", "ber": 7e-06, "bits": 2914, "s": 1094, "d": 364,
+             "t": 364},
+            {"level": "L7", "ber": 1e-05, "bits": 4162, "s": 1562, "d": 520,
+             "t": 520},
         ],
     },
-    # G9 native-equivalent surface (user decision 2026-10-24): the SAME
-    # vit_base_patch16_224 W4A8 engine as g9i_imagenet1k_vit_base_patch16_224_w4a8, injection
-    # surface WITHOUT the regions that exist only because TensorRT 8.6
-    # computes the packed weights in FP32 (execution scratch, FP32-tactic
-    # control data); freeze_g7v2_workload.py writes the per-engine
-    # surface_excludes / surface_keep_prefix from its NATIVE_SURFACE
-    # table. PLACEHOLDER (R = 0): accepts only --bootstrap.
+    # G9 integer-precision study (user decision 2026-10-23): ViT-Base/16
+    # W4A8 engine, weights packed by the M2DPackedWeight
+    # plugin (tools/g9_intprec/build_intprec_engine.py),
+    # DRAM + SRAM at rho = 10 on the G7-v2 seven-level ladder
+    # L1..L7 = 1e-7, 5e-7, 1e-6, 3e-6, 5e-6, 7e-6, 1e-5.
+    # R was MEASURED by the bootstrap run
+    # artifacts/g9_intprec/native/bootstrap/run_bootstrap_gpu0_1792876025066869511
+    # (engine /data1/luojx/g7_models/vit_base_patch16_224/w4a8.engine,
+    # sha256 8083913efde2...,
+    # snapshot allocations=56, pa_pages=39, rows=63)
+    # and the seven levels derived from it; every literal is an
+    # EXHAUSTIVE-solver literal. Frozen in place by
+    # tools/g7_prep/freeze_g7v2_workload.py; cache_alloc_classes
+    # are added by its --alloc-classes-root mode.
+    # NATIVE-EQUIVALENT SURFACE (user decision 2026-10-24): the
+    # measured FULL residency R=63,975,120 B minus the
+    # FP32-compute-only regions (16,094,720 B,
+    # freeze_g7v2_workload.py NATIVE_SURFACE:
+    # trt-internal-52) = 47,880,400 B.
     "g9n_imagenet1k_vit_base_patch16_224_w4a8": {
-        "resident_bytes_nominal": 0,
+        # G8 cache-flip lifetime classes of the TRT-internal allocations
+        # (derive_alloc_classes.py rule over the VERIFIED DRAM-only
+        # evidence run(s) run_L7_gpu0_1792876250187852760 under
+        # artifacts/g9_intprec/native/evidence/campaign:
+        # read-only = every restore_check `exact`); bindings (TENSOR:*)
+        # are engine-written by definition.
+        "cache_alloc_classes": {
+            "read_only": ('trt-internal-0', 'trt-internal-1', 'trt-internal-10', 'trt-internal-11', 'trt-internal-12', 'trt-internal-13', 'trt-internal-14', 'trt-internal-15', 'trt-internal-16', 'trt-internal-17', 'trt-internal-18', 'trt-internal-19', 'trt-internal-2', 'trt-internal-20', 'trt-internal-21', 'trt-internal-22', 'trt-internal-23', 'trt-internal-24', 'trt-internal-25', 'trt-internal-26', 'trt-internal-27', 'trt-internal-28', 'trt-internal-29', 'trt-internal-3', 'trt-internal-30', 'trt-internal-31', 'trt-internal-32', 'trt-internal-33', 'trt-internal-34', 'trt-internal-35', 'trt-internal-36', 'trt-internal-37', 'trt-internal-38', 'trt-internal-39', 'trt-internal-4', 'trt-internal-40', 'trt-internal-41', 'trt-internal-42', 'trt-internal-43', 'trt-internal-44', 'trt-internal-45', 'trt-internal-46', 'trt-internal-47', 'trt-internal-48', 'trt-internal-49', 'trt-internal-5', 'trt-internal-50', 'trt-internal-51', 'trt-internal-6', 'trt-internal-7', 'trt-internal-8', 'trt-internal-9'),
+            "engine_written": (),
+        },
+        "resident_bytes_nominal": 47_880_400,
         # Excluded workspace still competes for L2; use measured R_eff.
         "cache_idle_full_residency": False,
         "surface_excludes": ("trt-internal-52",),
         "levels": [
-            {"level": "L1", "ber": 1e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L2", "ber": 5e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L3", "ber": 1e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L4", "ber": 3e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L5", "ber": 5e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L6", "ber": 7e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L7", "ber": 1e-05, "bits": 0, "s": 0, "d": 0, "t": 0},
+            {"level": "L1", "ber": 1e-07, "bits": 38, "s": 15, "d": 4, "t": 5},
+            {"level": "L2", "ber": 5e-07, "bits": 192, "s": 72, "d": 24,
+             "t": 24},
+            {"level": "L3", "ber": 1e-06, "bits": 383, "s": 143, "d": 48,
+             "t": 48},
+            {"level": "L4", "ber": 3e-06, "bits": 1149, "s": 431, "d": 143,
+             "t": 144},
+            {"level": "L5", "ber": 5e-06, "bits": 1915, "s": 718, "d": 240,
+             "t": 239},
+            {"level": "L6", "ber": 7e-06, "bits": 2681, "s": 1006, "d": 335,
+             "t": 335},
+            {"level": "L7", "ber": 1e-05, "bits": 3830, "s": 1435, "d": 479,
+             "t": 479},
         ],
     },
-    # G9 native-equivalent surface (user decision 2026-10-24): the SAME
-    # vit_base_patch16_224 W16A8 engine as g9i_imagenet1k_vit_base_patch16_224_w16a8, injection
-    # surface WITHOUT the regions that exist only because TensorRT 8.6
-    # computes the packed weights in FP32 (execution scratch, FP32-tactic
-    # control data); freeze_g7v2_workload.py writes the per-engine
-    # surface_excludes / surface_keep_prefix from its NATIVE_SURFACE
-    # table. PLACEHOLDER (R = 0): accepts only --bootstrap.
+    # G9 integer-precision study (user decision 2026-10-23): ViT-Base/16
+    # W16A8 engine, weights packed by the M2DPackedWeight
+    # plugin (tools/g9_intprec/build_intprec_engine.py),
+    # DRAM + SRAM at rho = 10 on the G7-v2 seven-level ladder
+    # L1..L7 = 1e-7, 5e-7, 1e-6, 3e-6, 5e-6, 7e-6, 1e-5.
+    # R was MEASURED by the bootstrap run
+    # artifacts/g9_intprec/native/bootstrap/run_bootstrap_gpu0_1792913530064540976
+    # (engine /data1/luojx/g7_models/vit_base_patch16_224/w16a8.engine,
+    # sha256 8c6e7e2316e9...,
+    # snapshot allocations=56, pa_pages=119, rows=123)
+    # and the seven levels derived from it; every literal is an
+    # EXHAUSTIVE-solver literal. Frozen in place by
+    # tools/g7_prep/freeze_g7v2_workload.py; cache_alloc_classes
+    # are added by its --alloc-classes-root mode.
+    # NATIVE-EQUIVALENT SURFACE (user decision 2026-10-24): the
+    # measured FULL residency R=191,056,080 B minus the
+    # FP32-compute-only regions (16,094,720 B,
+    # freeze_g7v2_workload.py NATIVE_SURFACE:
+    # trt-internal-52) = 174,961,360 B.
     "g9n_imagenet1k_vit_base_patch16_224_w16a8": {
-        "resident_bytes_nominal": 0,
+        # G8 cache-flip lifetime classes of the TRT-internal allocations
+        # (derive_alloc_classes.py rule over the VERIFIED DRAM-only
+        # evidence run(s) run_L7_gpu0_1792913670336621397 under
+        # artifacts/g9_intprec/native/evidence/campaign:
+        # read-only = every restore_check `exact`); bindings (TENSOR:*)
+        # are engine-written by definition.
+        "cache_alloc_classes": {
+            "read_only": ('trt-internal-0', 'trt-internal-1', 'trt-internal-10', 'trt-internal-11', 'trt-internal-12', 'trt-internal-13', 'trt-internal-14', 'trt-internal-15', 'trt-internal-16', 'trt-internal-17', 'trt-internal-18', 'trt-internal-19', 'trt-internal-2', 'trt-internal-20', 'trt-internal-21', 'trt-internal-22', 'trt-internal-23', 'trt-internal-24', 'trt-internal-25', 'trt-internal-26', 'trt-internal-27', 'trt-internal-28', 'trt-internal-29', 'trt-internal-3', 'trt-internal-30', 'trt-internal-31', 'trt-internal-32', 'trt-internal-33', 'trt-internal-34', 'trt-internal-35', 'trt-internal-36', 'trt-internal-37', 'trt-internal-38', 'trt-internal-39', 'trt-internal-4', 'trt-internal-40', 'trt-internal-41', 'trt-internal-42', 'trt-internal-43', 'trt-internal-44', 'trt-internal-45', 'trt-internal-46', 'trt-internal-47', 'trt-internal-48', 'trt-internal-49', 'trt-internal-5', 'trt-internal-50', 'trt-internal-51', 'trt-internal-6', 'trt-internal-7', 'trt-internal-8', 'trt-internal-9'),
+            "engine_written": (),
+        },
+        "resident_bytes_nominal": 174_961_360,
         # Excluded workspace still competes for L2; use measured R_eff.
         "cache_idle_full_residency": False,
         "surface_excludes": ("trt-internal-52",),
         "levels": [
-            {"level": "L1", "ber": 1e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L2", "ber": 5e-07, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L3", "ber": 1e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L4", "ber": 3e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L5", "ber": 5e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L6", "ber": 7e-06, "bits": 0, "s": 0, "d": 0, "t": 0},
-            {"level": "L7", "ber": 1e-05, "bits": 0, "s": 0, "d": 0, "t": 0},
+            {"level": "L1", "ber": 1e-07, "bits": 140, "s": 53, "d": 18,
+             "t": 17},
+            {"level": "L2", "ber": 5e-07, "bits": 700, "s": 263, "d": 88,
+             "t": 87},
+            {"level": "L3", "ber": 1e-06, "bits": 1400, "s": 525, "d": 175,
+             "t": 175},
+            {"level": "L4", "ber": 3e-06, "bits": 4199, "s": 1574, "d": 525,
+             "t": 525},
+            {"level": "L5", "ber": 5e-06, "bits": 6998, "s": 2623, "d": 875,
+             "t": 875},
+            {"level": "L6", "ber": 7e-06, "bits": 9798, "s": 3673, "d": 1225,
+             "t": 1225},
+            {"level": "L7", "ber": 1e-05, "bits": 13997, "s": 5249, "d": 1749,
+             "t": 1750},
         ],
     },
 }
@@ -887,13 +1001,13 @@ INSTRUMENTATION_LABEL = "G8_L2_PROBE_OUTPUT"
 def surface_rows_for(workload: str, snapshot_rows: list[dict]) -> list[dict]:
     """Snapshot rows restricted to the workload's INJECTION SURFACE: the
     full dual-addressing residency minus the workload's surface_excludes
-    allocations. Those are runtime CONTROL state (TensorRT
-    create_execution_context-phase private buffers) whose corruption is
-    PROCESS-FATAL rather than output-observable -- a workload declares the
-    field only after diagnostic runs proved that failure mode (see the
-    entry that uses it); every other workload keeps the FULL residency
-    (the G5/G7 protocol default: inject everywhere resident). The frozen
-    R of a scoped workload is the surface total, so residency guards must
+    allocations. Each workload records its own rationale: G7 control-state
+    exclusions follow process-fatal diagnostics; G9 native-surface rules
+    exclude the packed-weight FP32 execution workspace and identified
+    tactic-only regions. G9 preserves persistent FP32 scales/biases and
+    constants regardless of their fault sensitivity. Unscoped workloads
+    keep full residency. The frozen R of a scoped workload is the surface
+    total, so residency guards must
     compare against THIS function's output, never the raw snapshot."""
     excludes = set(workload_by_name(workload).get("surface_excludes", ()))
     # G8 instrumentation (the L2 probe's registered output buffer) is never
