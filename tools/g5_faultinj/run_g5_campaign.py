@@ -128,6 +128,11 @@ from run_g4_t2_injection import (  # noqa: E402
 from build_snapshot import run_build  # noqa: E402
 import fault_model  # noqa: E402
 import cache_model  # noqa: E402
+import ecc_model  # noqa: E402
+import artifact_compression  # noqa: E402
+import bounded_campaign  # noqa: E402
+import idle_resume  # noqa: E402
+import resource  # noqa: E402
 import residency_map  # noqa: E402
 
 G5_SCHEMA = "gpu-m2d.g5.campaign.v1"
@@ -193,10 +198,13 @@ PROCESS_FATAL = "PROCESS_FATAL"
 #   - "operation not supported on global/shared address space"
 #     (swin L5 2026-09-28; TRT teardown adds Myelin Error 717 destroying
 #     streams + ScopedCudaEvent destructor errors around it)
+#   - "misaligned address" (G15 EfficientNet-B4 L7 evidence 2026-12-15;
+#     user decision, every other shape check passed)
 MANDATORY_DEATH_NEEDLES = ("GPU_M2D_G1_5_FAIL",)
 RECOVERABLE_CUDA_SIGNATURES = ("illegal memory access",
                                "operation not supported on "
-                               "global/shared address space")
+                               "global/shared address space",
+                               "misaligned address")
 IMAGE_OUTCOMES = ("IMAGE_BENIGN", "IMAGE_SDC_NUMERIC", "IMAGE_SDC_TOP1",
                   "IMAGE_DUE")
 PROBABILITY_TOLERANCE = 1.0e-6
@@ -459,6 +467,44 @@ def parse_all_events(output: str) -> list[tuple[str, dict[str, str]]]:
     return events
 
 
+def iter_selected_events(output: str, names):
+    """Stream only selected event types, avoiding a full cache-log parse.
+
+    Rho sensitivity can produce millions of cache events. Do not allocate
+    splitlines() or dictionaries for unrelated events just to discard them.
+    Fields and CRLF handling match parse_all_events for runner log records.
+    """
+    if isinstance(output, bounded_campaign.FileLogText):
+        view = output if set(names) & bounded_campaign.CACHE_NAMES else output.control_text()
+        for line in view.iter_lines():
+            if not line.startswith(EVENT_LINE_PREFIX):
+                continue
+            name, _, tail = line[len(EVENT_LINE_PREFIX):].partition(",")
+            if name not in names:
+                continue
+            fields = dict(item.split("=",1) for item in tail.split(",") if "=" in item)
+            yield name,fields
+        return
+    start = 0
+    while start < len(output):
+        end = output.find("\n", start)
+        if end < 0:
+            end = len(output)
+        line = output[start:end].removesuffix("\r")
+        start = end + 1
+        if not line.startswith(EVENT_LINE_PREFIX):
+            continue
+        name, _, tail = line[len(EVENT_LINE_PREFIX):].partition(",")
+        if name not in names:
+            continue
+        fields = {}
+        for item in tail.split(","):
+            if "=" in item:
+                key, _, value = item.partition("=")
+                fields[key] = value
+        yield name, fields
+
+
 def expected_skeleton_for(hold_seconds: int, cache_mode: bool) -> list[str]:
     """The fixed lifecycle skeleton of one campaign process; in G8 cache
     mode the residency pass sits between the clean pass and the gate."""
@@ -635,24 +681,29 @@ def verify_cache_events(output: str, rows: list[dict]) -> list[str]:
     applied = {(row["trial_index"], row["cache_index"]): row
                for row in rows if row["applied"] == "1"}
     trials = {row["trial_index"] for row in rows}
-    events = [(n, f) for n, f in parse_all_events(output)
-              if n in ("CACHE_FLIPPED", "CACHE_REMOVED")
-              and f.get("trial_index") in trials]
+    kinds = ("CACHE_FLIPPED", "CACHE_REMOVED")
+    counts = dict.fromkeys(kinds, 0)
+    mismatches = {kind: [] for kind in kinds}
+    for kind, f in iter_selected_events(output, kinds):
+        if f.get("trial_index") not in trials:
+            continue
+        counts[kind] += 1
+        before_key, after_key = (("before", "after") if kind == "CACHE_FLIPPED"
+                                 else ("remove_before", "remove_after"))
+        row = applied.get((f.get("trial_index"), f.get("cache_index")))
+        if row is None or f.get("before") != row[before_key] or \
+                f.get("after") != row[after_key]:
+            mismatches[kind].append(f"{kind} {f.get('trial_index')}/"
+                                    f"{f.get('cache_index')}: disagrees with "
+                                    "the cache result CSV")
     for kind, before_key, after_key in (("CACHE_FLIPPED", "before", "after"),
                                         ("CACHE_REMOVED", "remove_before",
                                          "remove_after")):
-        seen = [f for n, f in events if n == kind]
-        if len(seen) != len(applied):
-            failures.append(f"{kind}: {len(seen)} events != "
+        if counts[kind] != len(applied):
+            failures.append(f"{kind}: {counts[kind]} events != "
                             f"{len(applied)} applied cache rows")
             continue
-        for f in seen:
-            row = applied.get((f.get("trial_index"), f.get("cache_index")))
-            if row is None or f.get("before") != row[before_key] or \
-                    f.get("after") != row[after_key]:
-                failures.append(f"{kind} {f.get('trial_index')}/"
-                                f"{f.get('cache_index')}: disagrees with "
-                                "the cache result CSV")
+        failures.extend(mismatches[kind])
     return failures
 
 
@@ -676,7 +727,7 @@ def analyze_process_death(output: str, campaign: list[list[dict]]
                        + " / ".join(RECOVERABLE_CUDA_SIGNATURES)
                        + ") in output")
     trial_events = [(name, fields) for name, fields in
-                    parse_all_events(output) if name in TRIAL_EVENT_NAMES]
+                    iter_selected_events(output, TRIAL_EVENT_NAMES)]
     begins = [fields["trial_index"] for name, fields in trial_events
               if name == "TRIAL_BEGIN"]
     ended = {fields["trial_index"] for name, fields in trial_events
@@ -751,18 +802,26 @@ def shift_trial_fields(fields: list[str], delta: int, trial_col: int,
     return shifted
 
 
-def read_result_csv(path: Path, fields: list[str]) -> list[list[str]]:
+def iter_result_csv(path: Path, fields: list[str]):
     """Raw rows (list of field lists) of a result CSV, '#' comments and
     header validated against the expected field list."""
-    if not path.is_file():
+    archive = path.with_name(path.name + ".gz")
+    if path.is_file():
+        source = path.open(encoding="utf-8", newline="")
+    elif archive.is_file():
+        source = artifact_compression.gzip.open(archive, "rt", encoding="utf-8", newline="")
+    else:
         raise RuntimeError(f"missing CSV: {path}")
-    with path.open(encoding="utf-8", newline="") as source:
-        lines = [line for line in source if not line.startswith("#")]
-    reader = csv.reader(lines)
-    header = next(reader, None)
-    if header != fields:
-        raise RuntimeError(f"unexpected header in {path}: {header}")
-    return [row for row in reader if row]
+    with source:
+        reader = csv.reader(line for line in source if not line.startswith("#"))
+        header = next(reader, None)
+        if header != fields:
+            raise RuntimeError(f"unexpected header in {path}: {header}")
+        yield from (row for row in reader if row)
+
+
+def read_result_csv(path: Path, fields: list[str]) -> list[list[str]]:
+    return list(iter_result_csv(path, fields))
 
 
 def write_merged_csv(path: Path, fields: list[str], rows: list[list[str]],
@@ -808,7 +867,8 @@ def merge_campaign_outputs(level_dir: Path, segments: list[dict],
         "gpu_va_pa_map_gate.csv", "events.csv",
     ]
     g8_names = [name for name in G8_MERGE_CSV_SPECS
-                if (segments[0]["dir"] / name).is_file()]
+                if (segments[0]["dir"] / name).is_file() or
+                (segments[0]["dir"] / (name + ".gz")).is_file()]
     if single:
         for name in standard_names + g8_names + ["work_detail.json",
                                                  "harness.log"]:
@@ -837,17 +897,13 @@ def merge_campaign_outputs(level_dir: Path, segments: list[dict],
                 for row in rows if int(row[trial_col]) < consumed)
     for name in g8_names:
         fields, trial_col, target_col = G8_MERGE_CSV_SPECS[name]
-        rows_out: list[list[str]] = []
-        for segment in segments:
-            consumed = consumed_of(segment)
-            completed = segment["completed"]
-            keep = consumed if name == "cache_work.csv" else completed
-            rows = read_result_csv(segment["dir"] / name, fields)
-            rows_out.extend(
-                shift_trial_fields(row, segment["first_trial"], trial_col,
-                                   target_col)
-                for row in rows if int(row[trial_col]) < keep)
-        write_merged_csv(level_dir / name, fields, rows_out)
+        def shifted_cache_rows():
+            for segment in segments:
+                keep = consumed_of(segment) if name == "cache_work.csv" else segment["completed"]
+                for row in iter_result_csv(segment["dir"] / name, fields):
+                    if int(row[trial_col]) < keep:
+                        yield shift_trial_fields(row,segment["first_trial"],trial_col,target_col)
+        write_merged_csv(level_dir / name, fields, shifted_cache_rows())
     for name, (fields, _, _) in MERGE_CSV_SPECS.items():
         write_merged_csv(level_dir / name, fields, merged[name],
                          comment=("gpu-m2d g5 campaign merged over restart "
@@ -859,8 +915,7 @@ def merge_campaign_outputs(level_dir: Path, segments: list[dict],
     completed_total = sum(seg["completed"] for seg in segments)
     sites_expected = sum(len(sites) for seg in segments
                          for sites in seg["campaign"][:seg["completed"]])
-    bits = segments[0]["extra"]["level"]["bits"] \
-        if segments[0]["extra"].get("dram_faults", True) else 0
+    bits = ecc_model.scheduled_dram_bits(args, segments[0]["extra"]["level"])
     if len(merged["g1_5_g5_trial_result.csv"]) != completed_total:
         raise RuntimeError(f"merged trial rows "
                            f"{len(merged['g1_5_g5_trial_result.csv'])} != "
@@ -905,8 +960,9 @@ def merge_campaign_outputs(level_dir: Path, segments: list[dict],
                        f" of {args.trials}) =====\n")
             log = segment["dir"] / "harness.log"
             if log.is_file():
-                sink.write(log.read_text(encoding="utf-8",
-                                         errors="replace"))
+                with log.open(encoding="utf-8",errors="replace") as source:
+                    while chunk := source.read(1 << 20):
+                        sink.write(chunk)
 
     # merged work detail: the level's frozen echo + per-segment provenance
     # + the CONSUMED trials' sites renumbered to their global slots
@@ -940,6 +996,8 @@ def merge_campaign_outputs(level_dir: Path, segments: list[dict],
         } for seg in segments],
         "sites": sites_global,
     }
+    if ecc_model.enabled(args):
+        work_detail["ecc"] = ecc_model.level_summary(args, segments[0]["extra"]["level"], segments)
     (level_dir / "work_detail.json").write_text(json.dumps(
         work_detail, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return {"mode": "merged",
@@ -988,7 +1046,7 @@ def verify_event_structure(output: str, campaign: list[list[dict]],
     check skips them."""
     failures: list[str] = []
     observed = [(name, fields) for name, fields in
-                parse_all_events(output) if name in TRIAL_EVENT_NAMES]
+                iter_selected_events(output, TRIAL_EVENT_NAMES)]
     expected = expected_trial_sequence(campaign)
     if partial_trial is not None:
         dying = str(len(campaign))  # the trial right after the prefix
@@ -1079,6 +1137,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--timeout-seconds", type=float, default=3600.0,
                         help="wall-clock budget for the runner (the full "
                              "campaign runs inside it)")
+    parser.add_argument("--engine-init-timeout-seconds", type=float, default=None,
+                        help="optional RUNTIME_BEGIN-to-BINDINGS_READY deadline; other phase budgets stay unchanged")
     parser.add_argument("--prelude-seconds", type=float, default=600.0,
                         help="budget for the runner's CPU prelude (host "
                              "preprocessing of every evaluation image) "
@@ -1097,6 +1157,13 @@ def parse_args() -> argparse.Namespace:
                              "--cache-faults or --cache-ber); everything "
                              "else -- gate, residency map, trials, "
                              "verification -- is unchanged")
+    parser.add_argument("--ecc-sbu-correct", action="store_true",
+                        help="ideal event-level correction: sample unchanged raw faults, "
+                             "then omit all DRAM SBU events and all existing L2 SBU events; "
+                             "retain complete DRAM MCUs; no resampling; not hardware codeword ECC")
+    parser.add_argument("--compact-crashed-cache-work", action="store_true",
+                        help="losslessly archive a dead segment's full cache plan after verification; "
+                             "merge reads gzip and still discards only the original unconsumed tail")
     parser.add_argument("--cache-faults", action="store_true",
                         help="G8 L2 cache faults with the FROZEN model "
                              "(G8-T3): BER_cache = rho x the level's DRAM "
@@ -1104,7 +1171,7 @@ def parse_args() -> argparse.Namespace:
                              "fault_model.CACHE_RHO = 1.0)")
     parser.add_argument("--cache-rho", type=float, default=None,
                         help="with --cache-faults: the frozen rho to use, "
-                             "one of fault_model.CACHE_RHO_CHOICES (1, 10, 300, 5000); "
+                             "one of fault_model.CACHE_RHO_CHOICES (1, 10, 100, 300, 5000); "
                              "recorded as g8_cache_rho")
     parser.add_argument("--cache-ber", type=float, default=None,
                         help="G8 L2 cache faults: BER_cache per trial "
@@ -1147,6 +1214,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT)
     parser.add_argument("--output-root", type=Path,
                         default=PROJECT / "artifacts/g5/campaign")
+    parser.add_argument("--resume-run", type=Path, default=None,
+                        help="resume only a reviewed pre-injection idle-GPU refusal; reverify retained prefixes")
+    parser.add_argument("--g14-l1-checkpoint", choices=("zero", "timed", "early", "batch"),
+                        help="small ResNet-50 GPU 0 integration check with the dedicated G14 runner")
+    parser.add_argument("--g14-l1-campaign", action="store_true",
+                        help="scoped timed L1 sources during the frozen ResNet-50 two-level campaign")
     args = parser.parse_args()
     # G8 cache mode: --cache-faults (frozen, BER_cache = rho x level BER)
     # or --cache-ber X (explicit override, recorded as unfrozen).
@@ -1178,12 +1251,14 @@ def parse_args() -> argparse.Namespace:
     if args.no_dram_faults and args.cache_ber is None:
         parser.error("--no-dram-faults needs --cache-faults or --cache-ber "
                      "(an SRAM-only campaign)")
+    if args.ecc_sbu_correct and args.bootstrap:
+        parser.error("--ecc-sbu-correct requires an injection level, not --bootstrap")
     return args
 
 
 IDLE_SURFACE_LIMIT_BITS = 64 * 2**20 * 8   # surfaces that fit L2 when idle
 IDLE_R_EFF_FRACTION = 0.999
-IDLE_POLL_SECONDS = 30
+IDLE_POLL_SECONDS = 5
 
 
 def other_gpu_apps(snapshot: dict, device_uuid: str,
@@ -1251,6 +1326,87 @@ def fault_mode(args: argparse.Namespace) -> str:
         else "dram_sram"
 
 
+JournaledOutput = bounded_campaign.JournaledOutput
+
+
+def drain_engine_initialization(process, observer, captured, timeout_seconds, init_seconds, extra):
+    """Apply an optional deadline only inside Engine loading/context initialization."""
+    if init_seconds is None:
+        return drain_until_marker(process, observer, GATE_MARKER, captured, timeout_seconds)
+    if init_seconds <= 0:
+        raise ValueError("Engine initialization timeout must be positive")
+    fd = process.stdout.fileno()
+    os.set_blocking(fd, False)
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        observer.poll(50)
+        try:
+            chunk = os.read(fd, 65536)
+        except BlockingIOError:
+            chunk = b""
+        if chunk:
+            captured.extend(chunk)
+        lines = list(captured.splitlines())
+        if captured and not captured.endswith(b"\n"):
+            lines = lines[:-1]
+        runtime = [line for line in lines if line.startswith(b"GPU_M2D_EVENT,event=RUNTIME_BEGIN,")]
+        bindings = [line for line in lines if line.startswith(b"GPU_M2D_EVENT,event=BINDINGS_READY,")]
+        if bindings:
+            return drain_until_marker(process, observer, GATE_MARKER, captured, max(0, deadline-time.monotonic()))
+        if runtime:
+            fields = dict(x.split(b"=", 1) for x in bytes(runtime[0]).split(b",") if b"=" in x)
+            elapsed = (time.monotonic_ns()-int(fields[b"monotonic_ns"])) / 1e9
+            if elapsed >= init_seconds and process.poll() is None:
+                extra.update(engine_init_timeout=True, engine_init_timeout_seconds=init_seconds,
+                             engine_init_elapsed_seconds=elapsed,
+                             engine_init_started_monotonic_ns=int(fields[b"monotonic_ns"]))
+                return False
+        if process.poll() is not None:
+            drain_pipe(process, captured)
+            return any(line.startswith(GATE_MARKER) for line in captured.splitlines())
+    return False
+
+
+def cleanup_segment(process, observer, captured, test_log: Path, extra: dict,
+                    kill_wait_seconds: float = 30.0) -> None:
+    """Always preserve logs/observer output, including delayed CUDA teardown."""
+    extra["runner_returncode_before_cleanup"] = process.poll() if process is not None else None
+    extra["runner_alive_before_cleanup"] = process is not None and process.poll() is None
+    try:
+        if process is not None and process.poll() is None:
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                extra["runner_kill_required"] = True
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+                try:
+                    process.wait(timeout=kill_wait_seconds)
+                except subprocess.TimeoutExpired:
+                    extra["runner_cleanup_wait_timeout"] = True
+        if process is not None and process.stdout is not None:
+            drain_pipe(process, captured)
+    finally:
+        extra["runner_returncode_after_cleanup"] = process.poll() if process is not None else None
+        extra["runner_alive_after_cleanup"] = process is not None and process.poll() is None
+        try:
+            if observer is not None:
+                observer.close()
+        finally:
+            if isinstance(captured, JournaledOutput):
+                captured.close()
+            else:
+                temporary = test_log.with_name(test_log.name + ".cleanup.tmp")
+                temporary.write_text(captured.decode("utf-8", errors="replace"),encoding="utf-8")
+                temporary.replace(test_log)
+
+
 def finalize(failures: list[str], run_dir: Path, test_log: Path,
              event_output: Path, observer_info: dict[str, int],
              args: argparse.Namespace, run_id: str, device_uuid: str,
@@ -1300,6 +1456,19 @@ def finalize(failures: list[str], run_dir: Path, test_log: Path,
         "other_gpu_processes_stopped": False,
     }
     summary.update(extra)
+    summary["controller_memory"] = {
+        "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        "child_peak_rss_kib": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
+        "cache_work_storage": "indexed_per_trial",
+        "cache_result_validation": "per_trial",
+        "stdout_storage": "disk_journal",
+    }
+    if ecc_model.enabled(args):
+        summary["ecc_mode"] = ecc_model.MODE
+        summary["meaning"] = ("The original source fault distribution and budgets were sampled first. "
+            "Ideal event-level ECC corrected all DRAM SBU and existing L2 SBU events before injection. "
+            "Only unchanged DRAM MCU sites were scheduled for XOR, with the original mapping, "
+            "inference, restore and restart checks. This is not a hardware ECC-codeword simulation.")
     summary_output.write_text(json.dumps(summary, indent=2, sort_keys=True)
                               + "\n", encoding="utf-8")
     outputs = [event_output, test_log, summary_output]
@@ -1376,6 +1545,8 @@ def execute_segment(args: argparse.Namespace, contract: dict,
     gate = segment_dir / f".gate_{os.getpid()}_{time.time_ns()}"
     release = segment_dir / f".release_{os.getpid()}_{time.time_ns()}"
     run_id = segment_name
+    l1_mode = "formal" if getattr(args, "g14_l1_campaign", False) else getattr(args, "g14_l1_checkpoint", None)
+    sparse_l1 = l1_mode in ("batch", "formal")
     workload_entry = fault_model.workload_by_name(args.workload)
     r_nominal = workload_entry["resident_bytes_nominal"]
 
@@ -1423,17 +1594,41 @@ def execute_segment(args: argparse.Namespace, contract: dict,
         if prefix_g8:
             g8_runner_args += ["--l2-probe-keep-prefix", ",".join(
                 f"{alloc}:{n}" for alloc, n in sorted(prefix_g8.items()))]
-    if getattr(args, "no_dram_faults", False) or \
+    if ecc_model.enabled(args) or getattr(args, "no_dram_faults", False) or \
             (level is not None and level["bits"] == 0):
         # SRAM-only, or a B = 0 level (G8 rho = 5000 ladder): every trial
         # has zero DRAM sites, so the trial count is declared instead of
         # implied by the work rows
         g8_runner_args += ["--campaign-trials", str(trials)]
+    if l1_mode:
+        l1_dir = PROJECT / "tools/g14_l1"
+        sys.path.insert(0, str(l1_dir))
+        from map_epochs import retired_epoch_rows
+        if sparse_l1:
+            from verify_sparse import verify_sparse
+        l1_stage = PROJECT / "artifacts/g14_l1/staging"
+        l1_trace = segment_dir / "l1_reference.bin"
+        environment.pop("CUDA_INJECTION64_PATH", None)
+        environment.update(
+            CUDA_VISIBLE_DEVICES=device_uuid, M2D_L1_GPU0_UUID=device_uuid,
+            NO_EAGER_LOAD="1", LD_PRELOAD=str(l1_stage / "m2d_l1.so"),
+            PATH="/usr/local/cuda-12.4/bin:/usr/bin:/bin", NVDISASM="nvdisasm",
+            M2D_L1_OPCODE_POLICY=str(l1_dir / "resnet50_pool_control_opcodes.txt"),
+            M2D_L1_LAUNCH_FIRST="2", M2D_L1_LAUNCH_LAST="2", M2D_L1_LAUNCH_LIST="2",
+            M2D_L1_CLOCK_AFTER_LOAD="0" if l1_mode == "zero" else "1",
+        )
+        g8_runner_args += ["--l1-reference", str(l1_trace.resolve()), "--l1-image", "0",
+                           "--l1-plans", str(segment_dir.resolve()), "--l1-mapping-pad-mib", "300"]
+        if sparse_l1:
+            environment.update(M2D_L1_LAUNCH_LAST="55",
+                               M2D_L1_LAUNCH_LIST=",".join(map(str, range(2, 56))),
+                               M2D_L1_MAX_RECORDS="12000000")
+            g8_runner_args += ["--l1-schedule", str((segment_dir / "l1_schedule.csv").resolve())]
 
     observer: G2Observer | None = None
     process: subprocess.Popen[bytes] | None = None
     started_ns = time.time_ns()
-    captured = bytearray()
+    captured = JournaledOutput(test_log)
     failures: list[str] = []
     extra: dict[str, Any] = {"cotenancy_at_start": cotenancy,
                              "runner_passthrough": runner_passthrough,
@@ -1505,15 +1700,18 @@ def execute_segment(args: argparse.Namespace, contract: dict,
                         encoding="utf-8")
         os.chmod(gate, 0o644)
 
-        reached = drain_until_marker(process, observer, GATE_MARKER,
-                                     captured, args.timeout_seconds)
+        campaign_gate_started = time.monotonic()
+        reached = drain_engine_initialization(process, observer, captured, args.timeout_seconds,
+                      getattr(args, "engine_init_timeout_seconds", None), extra)
         if not reached:
+            extra["campaign_gate_timeout"] = (process.poll() is None and
+                time.monotonic() - campaign_gate_started >= args.timeout_seconds)
             raise RuntimeError("runner did not reach the campaign gate")
         for _ in range(20):
             observer.poll(50)
 
         output_so_far = captured.decode("utf-8", errors="replace")
-        allocated, _, _ = parse_harness_output(output_so_far)
+        allocated, _, _ = parse_harness_output(output_so_far.control_text())
         if not allocated:
             raise RuntimeError("no ALLOCATED events before the campaign gate")
         if not registry_output.is_file():
@@ -1538,8 +1736,11 @@ def execute_segment(args: argparse.Namespace, contract: dict,
                                + "; ".join(failures))
 
         g1_5_run_id = registry[0]["run_id"] if registry else ""
-        gate_segments, gate_failures = build_preledger(observer.rows,
-                                                       allocated)
+        gate_rows = observer.rows
+        if l1_mode:
+            gate_rows, retired = retired_epoch_rows(gate_rows, allocated)
+            extra["g14_l1_retired_epochs"] = retired
+        gate_segments, gate_failures = build_preledger(gate_rows, allocated)
         if gate_failures or not gate_segments:
             raise RuntimeError("campaign-gate ledger failed: "
                                + "; ".join(gate_failures))
@@ -1553,6 +1754,14 @@ def execute_segment(args: argparse.Namespace, contract: dict,
         result = run_build(registry_output, map_gate_output, args.device,
                            args.table, snapshot_dir,
                            lambda text="": print(text))
+        # Keep observer-created diagnostics owned by the invoking researcher
+        # even when output-root is a link to the local GPU spool. The outer
+        # dispatcher's recursive chown does not traverse that directory link.
+        if os.geteuid() == 0:
+            for artifact in (snapshot_dir, snapshot_dir / "manifest.json",
+                             snapshot_dir / "snapshot_pages.csv"):
+                if artifact.exists():
+                    os.chown(artifact, uid, gid, follow_symlinks=False)
         if result.problems:
             raise RuntimeError("snapshot refused (fail-closed): "
                                + "; ".join(result.problems[:10]))
@@ -1670,6 +1879,18 @@ def execute_segment(args: argparse.Namespace, contract: dict,
                   f"{level['ber']:g} B={level['bits']} (s,d,t)=("
                   f"{level['s']},{level['d']},{level['t']}), {trials} "
                   f"trials, {total_sites} sites")
+        if ecc_model.enabled(args):
+            raw_level = dict(level, s=0, d=0, t=0, bits=0) \
+                if getattr(args, "no_dram_faults", False) else level
+            campaign, dram_ecc = ecc_model.filter_dram(
+                campaign, raw_level, segment_dir / "ecc_raw_dram.jsonl.gz")
+            failures_ecc = verify_work_model(ecc_model.residual_level(raw_level), campaign)
+            if failures_ecc:
+                raise RuntimeError("ECC residual DRAM plan failed: " + "; ".join(failures_ecc[:10]))
+            extra["ecc"] = {"mode": ecc_model.MODE, "dram": dram_ecc}
+            total_sites = sum(map(len, campaign))
+            print(f"[{run_id}] ECC DRAM: raw {raw_level['bits']}, corrected SBU {raw_level['s']}, "
+                  f"scheduled MCU bits {dram_ecc['scheduled_bits_per_trial']} per trial; no resampling")
         fault_model.write_work_csv(work_output, campaign)
         work_detail = {
             "schema": "gpu-m2d.g5.campaign.work.v1",
@@ -1691,6 +1912,8 @@ def execute_segment(args: argparse.Namespace, contract: dict,
             work_detail["surface_resident_bytes"] = surface_bytes
         if keep_prefix:
             work_detail["surface_keep_prefix"] = dict(keep_prefix)
+        if ecc_model.enabled(args):
+            work_detail["ecc"] = extra["ecc"]
         work_detail_output.write_text(json.dumps(
             work_detail, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         os.chmod(work_output, 0o644)
@@ -1725,6 +1948,13 @@ def execute_segment(args: argparse.Namespace, contract: dict,
                           for row in registry}
             images_at_gate = len(read_csv_rows(clean_pass_output,
                                                CLEAN_PASS_FIELDS))
+            if getattr(args, "require_idle_gpu", False):
+                others = other_gpu_apps(cotenancy_snapshot(args.device),device_uuid,
+                                        own_pids=frozenset({process.pid}))
+                if others:
+                    extra["idle_probe_retryable"] = True
+                    raise RuntimeError("G8 idle rule: residency pass not on an idle GPU (fail-closed): "
+                                       f"other compute app(s) on the GPU: {others}")
             checks = cache_model.map_self_checks(
                 str(residency_prefix), rmap, images=images_at_gate,
                 frozen_r=r_nominal, live_bases=live_bases)
@@ -1734,39 +1964,55 @@ def execute_segment(args: argparse.Namespace, contract: dict,
                   f"{checks['values']['in_gap_share']:.4%}, locked "
                   f"{checks['values']['locked_share']:.3%}")
             if checks["failures"]:
+                if getattr(args,"require_idle_gpu",False):
+                    contenders = other_gpu_apps(cotenancy_snapshot(args.device),device_uuid,
+                                                 own_pids=frozenset({process.pid}))
+                    if contenders:
+                        extra["idle_probe_retryable"] = True
                 raise RuntimeError("G8 residency-map self-check failed "
                                    "(fail-closed): "
                                    + "; ".join(checks["failures"]))
             if getattr(args, "require_idle_gpu", False):
+                contenders = other_gpu_apps(cotenancy_snapshot(args.device),device_uuid,
+                                             own_pids=frozenset({process.pid}))
                 idle_failures = residency_idle_failures(
-                    other_gpu_apps(cotenancy_snapshot(args.device),
-                                   device_uuid,
-                                   own_pids=frozenset({process.pid})),
+                    contenders,
                     rmap.r_eff, r_nominal * 8, checks["values"]["stride"],
                     require_full_residency=workload_entry.get(
                         "cache_idle_full_residency", True))
                 if idle_failures:
+                    if contenders:
+                        extra["idle_probe_retryable"] = True
                     raise RuntimeError("G8 idle rule: residency pass not on "
                                        "an idle GPU (fail-closed): "
                                        + "; ".join(idle_failures))
             try:
-                n_cache, cache_campaign = cache_model.sample_cache_campaign(
-                    rmap, classes, args.cache_ber, trials, seed, live_bases)
+                if ecc_model.enabled(args):
+                    n_cache, cache_campaign, cache_ecc = ecc_model.sample_corrected_cache(
+                        cache_model, rmap, classes, args.cache_ber, trials, seed,
+                        live_bases, segment_dir / "ecc_raw_cache.jsonl.gz")
+                    extra["ecc"]["cache"] = cache_ecc
+                    print(f"[{run_id}] ECC L2: raw {cache_ecc['raw_bits_per_trial']} SBUs per trial, "
+                          "all corrected; zero cache XOR sites")
+                else:
+                    n_cache, cache_campaign = bounded_campaign.sample_cache_to_disk(
+                        cache_model,rmap,classes,args.cache_ber,trials,seed,live_bases,cache_work_output)
             except cache_model.CacheModelError as exc:
                 raise RuntimeError(f"cache sampling refused: {exc}") from exc
-            cache_failures = cache_model.verify_cache_work(
+            cache_failures = [] if isinstance(cache_campaign,bounded_campaign.IndexedCacheWork) else cache_model.verify_cache_work(
                 rmap, classes, n_cache, cache_campaign)
             if cache_failures:
                 raise RuntimeError("sampled cache sites violate the model: "
                                    + "; ".join(cache_failures[:10]))
-            cache_model.write_cache_work(cache_work_output, cache_campaign)
+            if not isinstance(cache_campaign,bounded_campaign.IndexedCacheWork):
+                cache_model.write_cache_work(cache_work_output, cache_campaign)
             os.chmod(cache_work_output, 0o644)
-            print(f"[{run_id}] G8 cache sampler: BER_cache {args.cache_ber:g} "
+            print(f"[{run_id}] G8 cache sampler{' (after ECC)' if ecc_model.enabled(args) else ''}: BER_cache {args.cache_ber:g} "
                   f"({'frozen rho=' + str(args.cache_rho) if args.cache_ber_frozen else 'explicit'}) "
                   f"x R_eff_bits {rmap.r_eff:.0f} -> n_cache {n_cache} per "
                   f"trial, {n_cache * trials} cache sites")
             n_expected = args.cache_ber * rmap.r_eff
-            if n_cache == 0:
+            if n_cache == 0 and not ecc_model.enabled(args):
                 # round() keeps the cache count fixed per process like the
                 # DRAM B (user decision 2026-10-03); a zero is legitimate
                 # (e.g. the 1e-8 rung under a heavy co-tenant) but must be
@@ -1780,7 +2026,7 @@ def execute_segment(args: argparse.Namespace, contract: dict,
                 "cache_rho": (args.cache_rho
                               if args.cache_ber_frozen else None),
                 "n_cache": n_cache,
-                "n_cache_expected": n_expected,
+                "n_cache_expected": 0 if ecc_model.enabled(args) else n_expected,
                 "r_eff_bits": rmap.r_eff,
                 "surface_bits": rmap.meta["surface_bits"],
                 "residency_map_json": str(residency_prefix) + "_residency.json",
@@ -1792,7 +2038,41 @@ def execute_segment(args: argparse.Namespace, contract: dict,
                 "cache_work_sha256": sha256(cache_work_output),
                 "cache_sites_total": n_cache * trials,
             }
+            if ecc_model.enabled(args):
+                extra["g8_cache"].update(n_cache_raw=cache_ecc["raw_bits_per_trial"],
+                    n_cache_raw_expected=n_expected, n_cache_corrected=cache_ecc["corrected_bits_per_trial"])
 
+        if getattr(args, "require_idle_gpu", False):
+            others = other_gpu_apps(cotenancy_snapshot(args.device),device_uuid,
+                                    own_pids=frozenset({process.pid}))
+            if others:
+                extra["idle_probe_retryable"] = True
+                raise RuntimeError("G8 idle rule: residency pass not on an idle GPU (fail-closed): "
+                                   f"other compute app(s) on the GPU: {others}")
+        if l1_mode:
+            if sparse_l1:
+                timing = (PROJECT / "artifacts/g14_l1/checkpoints/native_timing.uGSljEqh"
+                          / "timing_and_partitions.json")
+                prepare_l1 = [str(l1_dir / "prepare_sparse.py"), str(segment_dir.resolve()),
+                              str(timing), str(args.cache_ber), str(trials), str(images_at_gate),
+                              str(args.seed), str(first_trial)]
+            else:
+                prepare_l1 = [str(l1_dir / "prepare_joint_checkpoint.py"), l1_mode,
+                              str(segment_dir.resolve())]
+            try:
+                subprocess.run(
+                    [sys.executable, "-B", *prepare_l1], check=True, timeout=150,
+                    preexec_fn=child_preexec(uid, gid),
+                )
+            except (subprocess.SubprocessError, OSError) as error:
+                raise RuntimeError(f"G14 checkpoint plan failed: {error}") from error
+            if sparse_l1:
+                extra["g14_l1"] = {"mode": l1_mode,
+                                   "plan_sha256": sha256(segment_dir / "l1_schedule.json")}
+            else:
+                extra["g14_l1"] = {"mode": l1_mode, "image": 0, "launch": 2,
+                                   "plan_sha256": sha256(segment_dir / "trial_0.l1plan")}
+        extra["injection_release_issued"] = True
         release.write_text(f"campaign_ready target_tgid={process.pid}\n",
                            encoding="utf-8")
         os.chmod(release, 0o644)
@@ -1800,6 +2080,8 @@ def execute_segment(args: argparse.Namespace, contract: dict,
         finished = drain_until_marker(process, observer,
                                       PASS_MARKER.encode(), captured,
                                       args.timeout_seconds)
+        if captured.bracket_errors:
+            raise RuntimeError("cache log trial bracket failed: "+"; ".join(captured.bracket_errors))
         if not finished:
             if process.poll() is None:
                 process.terminate()
@@ -1826,6 +2108,12 @@ def execute_segment(args: argparse.Namespace, contract: dict,
                              if sig in output)
             completed_now = death["completed"]
             prefix = campaign[:completed_now]
+            if sparse_l1:
+                try:
+                    extra["g14_l1"].update(verify_sparse(segment_dir, output.control_text().splitlines(),
+                                                       completed_now))
+                except ValueError as error:
+                    raise RuntimeError(f"G14 sparse prefix verification: {error}") from error
             print(f"[{run_id}] PROCESS_FATAL: dying trial "
                   f"{first_trial + death['dying']} ({signature}); "
                   f"verifying the {completed_now} completed trials on disk")
@@ -1834,11 +2122,10 @@ def execute_segment(args: argparse.Namespace, contract: dict,
             trial_rows = read_csv_rows(trial_result_output,
                                        TRIAL_RESULT_FIELDS)
             if cache_mode:
-                cache_rows = read_csv_rows(cache_result_output,
-                                           CACHE_RESULT_FIELDS)
-                failures.extend(verify_cache_rows(cache_campaign, cache_rows,
-                                                  trial_rows))
-                failures.extend(verify_cache_events(output, cache_rows))
+                cache_failures,cache_stats = bounded_campaign.verify_cache_file(cache_campaign,
+                    cache_result_output,trial_rows,output,CACHE_RESULT_FIELDS,verify_cache_rows,verify_cache_events)
+                failures.extend(cache_failures)
+                extra.setdefault("g8_cache",{}).update(cache_stats)
             clean_rows = read_csv_rows(clean_pass_output, CLEAN_PASS_FIELDS)
             images_total = len(clean_rows)
             if images_total == 0:
@@ -1895,7 +2182,7 @@ def execute_segment(args: argparse.Namespace, contract: dict,
         # ---------------- post-run verification ----------------
         if process.returncode != 0:
             failures.append(f"runner exit code {process.returncode}")
-        allocated, lifecycle, times = parse_harness_output(output)
+        allocated, lifecycle, times = parse_harness_output(output.control_text())
         skeleton = [name for name in lifecycle
                     if name not in CAMPAIGN_VARIABLE_EVENTS]
         expected_skeleton = expected_skeleton_for(args.hold_seconds,
@@ -1903,8 +2190,34 @@ def execute_segment(args: argparse.Namespace, contract: dict,
         if skeleton != expected_skeleton:
             failures.append(f"lifecycle skeleton mismatch: {skeleton}")
 
+        final_rows = observer.rows
+        if l1_mode:
+            final_rows, _ = retired_epoch_rows(final_rows, allocated)
+            if sparse_l1:
+                try:
+                    extra["g14_l1"].update(verify_sparse(segment_dir, output.control_text().splitlines(), trials))
+                except ValueError as error:
+                    failures.append(f"G14 sparse verification: {error}")
+            replay_rows = ([] if sparse_l1 else
+                           [dict(field.split("=", 1) for field in line.split()[1:])
+                            for line in output.control_text().splitlines()
+                            if line.startswith("M2D_L1_REPLAY_VERIFIED ")])
+            if not sparse_l1 and len(replay_rows) != 1:
+                failures.append("G14 expected one verified online replay")
+            elif not sparse_l1:
+                changed = int(replay_rows[0]["changed_loads"])
+                sources = int(l1_mode != "zero")
+                extra["g14_l1"].update(
+                    checked_accesses=int(replay_rows[0]["matched_accesses"]),
+                    scheduled_sources=sources, visible_sources=int(changed > 0),
+                    invisible_sources=sources - int(changed > 0), changed_loads=changed,
+                )
+                if l1_mode == "zero" and changed:
+                    failures.append("G14 zero-mechanism control unexpectedly changed a load")
+                if l1_mode == "early" and not changed:
+                    failures.append("G14 directed early event did not reach a later load")
         final_segments, final_failures = build_final_ledger(
-            observer.rows, allocated, times.get("PROCESS_END", 0))
+            final_rows, allocated, times.get("PROCESS_END", 0))
         failures.extend(final_failures)
         final_map_rows = map_rows_from_segments(final_segments, run_id,
                                                 g1_5_run_id, args.device,
@@ -1946,19 +2259,13 @@ def execute_segment(args: argparse.Namespace, contract: dict,
                                               clean_rows))
         failures.extend(verify_event_structure(output, campaign, site_rows))
         if cache_mode:
-            cache_rows = read_csv_rows(cache_result_output, CACHE_RESULT_FIELDS)
-            failures.extend(verify_cache_rows(cache_campaign, cache_rows,
-                                              trial_rows))
-            failures.extend(verify_cache_events(output, cache_rows))
-            removal_counts: dict[str, int] = {}
-            for row in cache_rows:
-                removal_counts[row["removal"]] = \
-                    removal_counts.get(row["removal"], 0) + 1
+            cache_failures,cache_stats = bounded_campaign.verify_cache_file(cache_campaign,
+                cache_result_output,trial_rows,output,CACHE_RESULT_FIELDS,verify_cache_rows,verify_cache_events)
+            failures.extend(cache_failures)
             extra.setdefault("g8_cache", {}).update({
                 "cache_result_output": str(cache_result_output),
                 "cache_result_sha256": sha256(cache_result_output),
-                "cache_rows": len(cache_rows),
-                "removal_counts": removal_counts,
+                **cache_stats,
             })
 
         outcome_histogram = dict.fromkeys(OUTCOMES, 0)
@@ -2043,16 +2350,7 @@ def execute_segment(args: argparse.Namespace, contract: dict,
     finally:
         gate.unlink(missing_ok=True)
         release.unlink(missing_ok=True)
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=2)
-        observer.close()
-        test_log.write_text(captured.decode("utf-8", errors="replace"),
-                            encoding="utf-8")
+        cleanup_segment(process, observer, captured, test_log, extra)
 
 
 def _segment_details(segments: list[dict]) -> list[dict]:
@@ -2079,6 +2377,20 @@ def _segment_details(segments: list[dict]) -> list[dict]:
         # G8 cache mode: this segment's own residency map, self-check
         # values and n_cache (per process -- may differ between segments)
         "g8_cache": seg["extra"].get("g8_cache"),
+        **({"g14_l1": seg["extra"]["g14_l1"]} if "g14_l1" in seg["extra"] else {}),
+        **({"g14_l1_retired_epochs": seg["extra"]["g14_l1_retired_epochs"]}
+           if "g14_l1_retired_epochs" in seg["extra"] else {}),
+        **({"ecc": seg["extra"]["ecc"]} if "ecc" in seg["extra"] else {}),
+        "runner_returncode_before_cleanup": seg["extra"].get("runner_returncode_before_cleanup"),
+        "runner_alive_before_cleanup": seg["extra"].get("runner_alive_before_cleanup"),
+        "campaign_gate_timeout": seg["extra"].get("campaign_gate_timeout", False),
+        "engine_init_timeout": seg["extra"].get("engine_init_timeout", False),
+        "engine_init_timeout_seconds": seg["extra"].get("engine_init_timeout_seconds"),
+        "engine_init_elapsed_seconds": seg["extra"].get("engine_init_elapsed_seconds"),
+        "engine_init_started_monotonic_ns": seg["extra"].get("engine_init_started_monotonic_ns"),
+        "runner_alive_after_cleanup": seg["extra"].get("runner_alive_after_cleanup", False),
+        "runner_returncode_after_cleanup": seg["extra"].get("runner_returncode_after_cleanup"),
+        "runner_cleanup_wait_timeout": seg["extra"].get("runner_cleanup_wait_timeout", False),
     } for seg in segments]
 
 
@@ -2090,6 +2402,25 @@ def run_once(args: argparse.Namespace) -> int:
         raise RuntimeError(f"runner missing or not executable: {args.runner}")
     if args.trials < 1:
         raise RuntimeError("--trials must be >= 1")
+    g14_formal = getattr(args, "g14_l1_campaign", False)
+    g14_check = getattr(args, "g14_l1_checkpoint", None)
+    if g14_formal and g14_check:
+        raise RuntimeError("G14 campaign and checkpoint modes are mutually exclusive")
+    if g14_formal or g14_check:
+        expected_runner = PROJECT / "artifacts/g14_l1/staging/gpu_m2d_g14_l1"
+        allowed_trials = (100,) if g14_formal else ((1, 2) if g14_check == "batch" else (1,))
+        if (args.device != 0 or args.workload != "g7v2_imagenet1k_resnet50" or
+                args.runner.resolve() != expected_runner or args.bootstrap or args.resume_run or
+                args.trials not in allowed_trials or not args.cache_ber_frozen or args.cache_rho != 10 or
+                not args.require_idle_gpu or args.no_dram_faults or ecc_model.enabled(args)):
+            raise RuntimeError("G14 expects the dedicated joint ResNet-50 runner on idle GPU 0")
+        with args.sample_csv.open(encoding="utf-8") as source:
+            sample_rows = len(source.readlines())
+            if not g14_formal and sample_rows > 33:
+                raise RuntimeError("G14 checkpoint supports at most 32 images")
+            if g14_formal and (sample_rows != 10001 or args.seed != 7 or
+                               args.level not in ("L3", "L4", "L5", "L6", "L7", "L8", "L9")):
+                raise RuntimeError("G14 formal mode requires the original 10,000-image, seven-level protocol")
     level: dict | None = None
     if not args.bootstrap:
         # a real campaign runs fail-closed against the frozen level table;
@@ -2118,13 +2449,23 @@ def run_once(args: argparse.Namespace) -> int:
         args.image_cache_dir = args.output_root.parent / "image_cache"
     print(f"image cache dir: {args.image_cache_dir}")
     level_tag = args.level if args.level else "bootstrap"
-    level_dir = args.output_root / \
-        f"run_{level_tag}_gpu{args.device}_{time.time_ns()}"
-    level_dir.mkdir(parents=True, exist_ok=True)
+    resumed_segments = []
+    resume_provenance = None
+    if getattr(args, "resume_run", None) is not None:
+        if args.bootstrap:
+            raise RuntimeError("bootstrap cannot resume a fault campaign")
+        level_dir, resumed_segments, resume_provenance = idle_resume.load(
+            sys.modules[__name__], args, level, device_uuid, contract_hash)
+    else:
+        level_dir = args.output_root / \
+            f"run_{level_tag}_gpu{args.device}_{time.time_ns()}"
+        level_dir.mkdir(parents=True, exist_ok=True)
     os.chown(level_dir, uid, gid)
-    started_ns = time.time_ns()
+    started_ns = (resume_provenance["original_started_ns"] if resume_provenance else time.time_ns())
 
     if args.bootstrap:
+        if getattr(args, "require_idle_gpu", False):
+            cotenancy = wait_for_idle_gpu(args.device, device_uuid, f"{level_dir.name} bootstrap")
         result = execute_segment(args, contract, contract_hash, level,
                                  level_dir, 0, args.trials, args.seed, 0,
                                  uid, gid, cotenancy, device_uuid)
@@ -2142,9 +2483,9 @@ def run_once(args: argparse.Namespace) -> int:
     # slot as PROCESS_FATAL and the loop relaunches. A crash can never
     # loop forever: each dying trial consumes exactly one slot, and any
     # death without a dying trial is fatal.
-    segments: list[dict] = []
-    completed = 0
-    crashes = 0
+    segments: list[dict] = resumed_segments
+    completed = sum(seg["completed"] for seg in segments)
+    crashes = sum(seg["crashed_trial"] is not None for seg in segments)
     while completed + crashes < args.trials:
         segment_index = len(segments)
         if segment_index > args.trials + 8:
@@ -2163,12 +2504,29 @@ def run_once(args: argparse.Namespace) -> int:
             cotenancy = wait_for_idle_gpu(args.device, device_uuid,
                                           f"{level_dir.name} segment "
                                           f"{segment_index}")
+        if resume_provenance is not None and "resume_cotenancy_at_start" not in resume_provenance:
+            resume_provenance["resume_cotenancy_at_start"] = cotenancy
         seg = execute_segment(args, contract, contract_hash, level,
                               level_dir, segment_index,
                               args.trials - completed - crashes,
                               args.seed + segment_index,
                               completed + crashes, uid, gid, cotenancy,
                               device_uuid)
+        if idle_resume.retryable(seg):
+            destination = level_dir / "idle_probe_attempts" / f"segment_{segment_index:03d}_{time.time_ns()}"
+            idle_resume.archive_probe(seg["dir"], destination)
+            print(f"pre-injection GPU contention: probe preserved at {destination}; "
+                  f"no trial consumed; retry segment {segment_index} with seed {args.seed + segment_index}",flush=True)
+            continue
+        if getattr(args, "compact_crashed_cache_work", False) and not seg.get("fatal") \
+                and seg.get("crashed_trial") is not None and seg["extra"].get("g8_cache"):
+            cache = seg["extra"]["g8_cache"]
+            archive = artifact_compression.compress_losslessly(
+                seg["dir"] / "cache_work.csv", cache["cache_work_sha256"])
+            os.chown(archive["archive_path"], uid, gid)
+            cache["cache_work_archive"] = archive
+            print(f"archived dead segment cache plan: {archive['original_bytes']} -> "
+                  f"{archive['archive_bytes']} bytes; source SHA preserved")
         if seg.get("fatal"):
             return finalize(seg["fatal"], level_dir, seg["test_log"],
                             seg["event_output"], seg["observer_info"],
@@ -2178,6 +2536,7 @@ def run_once(args: argparse.Namespace) -> int:
                                  segments + [seg]),
                              "restart_protocol_used": bool(segments)},
                             uid, gid)
+        bounded_campaign.release_unused_dram_tail(seg)
         segments.append(seg)
         completed += seg["completed"]
         if seg["crashed_trial"] is not None:
@@ -2234,8 +2593,7 @@ def run_once(args: argparse.Namespace) -> int:
         "anchor_pages": first.get("anchor_pages"),
         # sites of the level's trials exactly (trials x bits); a crashed
         # segment's never-run tail was re-sampled later and is NOT added
-        "total_sites": args.trials * level["bits"]
-        * (0 if getattr(args, "no_dram_faults", False) else 1),
+        "total_sites": args.trials * ecc_model.scheduled_dram_bits(args, level),
         "fault_mode": fault_mode(args),
         "surface_excludes": first.get("surface_excludes", []),
         "surface_keep_prefix": first.get("surface_keep_prefix", {}),
@@ -2271,6 +2629,10 @@ def run_once(args: argparse.Namespace) -> int:
     }
     extra.update({key: value for key, value in first.items()
                   if key in ("cotenancy_at_start", "runner_passthrough")})
+    if resume_provenance is not None:
+        extra["resume_provenance"] = resume_provenance
+    if ecc_model.enabled(args):
+        extra["ecc"] = ecc_model.level_summary(args, level, segments)
     return finalize([], level_dir, level_dir / "harness.log",
                     segments[0]["event_output"],
                     segments[0]["observer_info"], args, level_dir.name,
@@ -2571,6 +2933,11 @@ def self_test() -> int:
         trial_event_lines(campaign[0]) + trial_event_lines(campaign[1])
         + dying_trial_lines(2, campaign[2]) + addr_tail, campaign)
     assert death == {"completed": 2, "dying": 2}, (death, reasons)
+    # the G15 EfficientNet-B4 death class (2026-12-15)
+    death, reasons = analyze_process_death(
+        crashed_output.replace("an illegal memory access was encountered",
+                               "misaligned address"), campaign)
+    assert death == {"completed": 2, "dying": 2}, (death, reasons)
     # no known CUDA death signature -> unrecoverable
     death, reasons = analyze_process_death(
         crashed_output.replace("illegal memory access", "boom"), campaign)
@@ -2742,6 +3109,21 @@ def self_test() -> int:
         detail = json.loads((level_dir / "work_detail.json").read_text())
         assert detail["trials"] == 7 and len(detail["segments"]) == 2
         assert len(detail["sites"]) == 7 * level["bits"]
+
+        # Repeated crashes must not retain all never-executed DRAM
+        # tails in RAM. The original complete sampled files and every
+        # merged output, including global trial identities, stay exact.
+        original_work = (seg0_dir / "work.csv").read_bytes()
+        for segment in segments:
+            bounded_campaign.release_unused_dram_tail(segment)
+        assert len(segments[0]["campaign"]) == 3
+        trimmed_dir = root / "trimmed" / level_dir.name
+        trimmed_dir.mkdir(parents=True)
+        merge_campaign_outputs(trimmed_dir, segments, merge_args, images_total)
+        assert (seg0_dir / "work.csv").read_bytes() == original_work
+        for source in level_dir.iterdir():
+            if source.is_file():
+                assert (trimmed_dir / source.name).read_bytes() == source.read_bytes(), source.name
 
         # single clean segment -> hardlink mode, identical content
         solo_dir = root / "run_L2_gpu0_solo"

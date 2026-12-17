@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import random
 from pathlib import Path
 
@@ -783,6 +784,15 @@ WORKLOADS = {
     },
 }
 
+# The scale extension uses separate, bootstrap-derived entries so the
+# previously frozen campaigns and all sampling rules remain unchanged.
+_scale_workloads = json.loads(Path(__file__).with_name("g11_workloads.json").read_text())
+if set(WORKLOADS) & set(_scale_workloads):
+    raise RuntimeError("Scale workload names overlap historical workloads")
+if any(not name.startswith("g11_imagenet1k_") for name in _scale_workloads):
+    raise RuntimeError("Invalid scale workload namespace")
+WORKLOADS.update(_scale_workloads)
+
 DEFAULT_WORKLOAD = "g5_resisc45_resnet50"
 
 # Back-compat aliases: offline analysis imports these module attributes.
@@ -876,7 +886,9 @@ CACHE_RHO = 1.0
 # 10.0 = user decision 2026-10-13 (supersedes 300 and 5000): the G7-v2
 # DRAM levels unchanged (1e-7 ... 1e-5, so the G7-v2 DRAM-only runs
 # stand), cache BER 10 x the level (1e-6 ... 1e-4).
-CACHE_RHO_CHOICES = (1.0, 10.0, 300.0, 5000.0)
+# 100.0 = user-requested sensitivity extension (2026-11-14), retaining
+# the original DRAM ladder and all sampling/injection rules.
+CACHE_RHO_CHOICES = (1.0, 10.0, 100.0, 300.0, 5000.0)
 
 
 def cache_ber_for(level: dict, rho: float = CACHE_RHO) -> float:

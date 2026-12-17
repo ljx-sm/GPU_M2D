@@ -114,6 +114,12 @@ PROJECT="$(cd "${HERE}/.." && pwd)"
 OBSERVER="${PROJECT}/tools/g2_observer"
 OUTPUT_ROOT="${PROJECT}/artifacts/g2/observer"
 
+# G10 fixed Host/PFN bridge; validate frozen inputs before the inject-only program.
+if [[ "${1:-}" == "--api" && "${2:-}" == "g10hostdram" ]]; then
+    shift 2
+    exec /bin/bash "${PROJECT}/scripts/run_g10_host_dram.sh" "$@"
+fi
+
 API="device"
 RUNNER="${PROJECT}/build-g1.5/gpu_m2d_resnet50_int8_g1_5"
 EXTRA_ARGS=()
@@ -125,7 +131,7 @@ while [[ $# -gt 0 ]]; do
         --size-mib|--hold-seconds) EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
         --chunks|--chunk-mib|--iters|--modifier|--cross-page|\
         --work-mode|--in-page-bases|--pairs-per-bit|\
-        --page-samples|--anchor-samples|--timeout-seconds|\
+        --page-samples|--anchor-samples|--timeout-seconds|--engine-init-timeout-seconds|\
         --row-pilot-pages|--census-stride|--repeat-pages) \
             EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
         --reprobe-csv|--row-pilot-from) EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
@@ -137,10 +143,10 @@ while [[ $# -gt 0 ]]; do
             EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
         --engine|--sample-csv|--workload|--class-count|\
         --preprocess|--resize-scale|--interp|--mean|--std|\
-        --prelude-seconds|--image-cache-dir|--plugin-lib) \
+        --prelude-seconds|--image-cache-dir|--plugin-lib|--resume-run|--g14-l1-checkpoint|--contract) \
             EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
         --output-root) CUSTOM_OUTPUT_ROOT="$2"; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
-        --bootstrap|--cache-faults|--no-dram-faults|--require-idle-gpu) EXTRA_ARGS+=("$1"); shift 1 ;;
+        --bootstrap|--cache-faults|--no-dram-faults|--require-idle-gpu|--ecc-sbu-correct|--compact-crashed-cache-work|--g14-l1-campaign) EXTRA_ARGS+=("$1"); shift 1 ;;
         --device) G3_DEVICE="$2"; shift 2 ;;
         --runner) RUNNER="$2"; shift 2 ;;
         *) echo "unknown option: $1" >&2; exit 1 ;;
