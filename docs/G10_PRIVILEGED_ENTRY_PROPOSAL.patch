@@ -1,0 +1,17 @@
+diff --git a/scripts/run_g2_observer_probe.sh b/scripts/run_g2_observer_probe.sh
+index 6ab3a06..1311b33 100755
+--- a/scripts/run_g2_observer_probe.sh
++++ b/scripts/run_g2_observer_probe.sh
+@@ -114,6 +114,12 @@ PROJECT="$(cd "${HERE}/.." && pwd)"
+ OBSERVER="${PROJECT}/tools/g2_observer"
+ OUTPUT_ROOT="${PROJECT}/artifacts/g2/observer"
+ 
++# G10 fixed Host/PFN bridge; validate frozen inputs before the inject-only program.
++if [[ "${1:-}" == "--api" && "${2:-}" == "g10hostdram" ]]; then
++    shift 2
++    exec /bin/bash "${PROJECT}/scripts/run_g10_host_dram.sh" "$@"
++fi
++
+ API="device"
+ RUNNER="${PROJECT}/build-g1.5/gpu_m2d_resnet50_int8_g1_5"
+ EXTRA_ARGS=()
