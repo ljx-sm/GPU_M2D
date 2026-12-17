@@ -1,6 +1,7 @@
 #include "gpu_m2d/l2_probe.hpp"
 
 #include "gpu_m2d/l2_probe_kernels.cuh"
+#include "gpu_m2d/probe_statistics.hpp"
 
 #include <cuda_runtime_api.h>
 
@@ -170,15 +171,8 @@ float L2Prober::probe(cudaStream_t stream, std::uint64_t sweep_index) {
 std::vector<std::uint64_t> L2Prober::hits_per_range() const {
     std::vector<std::uint64_t> hits(ranges_.size(), 0);
     for (std::size_t i = 0; i < ranges_.size(); ++i) {
-        const std::uint64_t first = first_unit_[i];
-        const std::uint64_t count = units_[i];
-        std::uint64_t h = 0;
-        for (std::uint64_t u = first; u < first + count; ++u) {
-            if (probed_last(u)) {
-                h += host_latency_[u] < threshold_ ? 1 : 0;
-            }
-        }
-        hits[i] = h;
+        hits[i] = observed_hits(host_latency_.data(), first_unit_[i], units_[i],
+                                stride_, phase_, threshold_);
     }
     return hits;
 }
@@ -202,12 +196,7 @@ std::vector<std::uint16_t> L2Prober::unit_resident_bytes() const {
 std::vector<std::uint64_t> L2Prober::probed_per_range() const {
     std::vector<std::uint64_t> probed(ranges_.size(), 0);
     for (std::size_t i = 0; i < ranges_.size(); ++i) {
-        std::uint64_t n = 0;
-        for (std::uint64_t u = first_unit_[i]; u < first_unit_[i] + units_[i];
-             ++u) {
-            n += probed_last(u) ? 1 : 0;
-        }
-        probed[i] = n;
+        probed[i] = observed_interval(first_unit_[i], units_[i], stride_, phase_).count;
     }
     return probed;
 }

@@ -110,6 +110,51 @@ int main() {
         expect(throws([&] { m.observe(0, 3, true); }), "observe after finish rejected");
         expect(throws([] { ResidencyMapBuilder bad(0, 4); }), "zero units rejected");
     }
+    // The regular-sweep API must preserve every scalar period and its order,
+    // including first-observation backfill, skipped images, and empty phases.
+    for (std::uint64_t stride : {1u, 3u, 16u, 64u, 256u}) {
+        constexpr std::uint64_t units = 131;
+        constexpr std::uint32_t images = 1539;
+        ResidencyMapBuilder scalar(units, images), bulk(units, images);
+        std::vector<std::uint16_t> latency(units);
+        std::uint64_t sweep = 0;
+        for (std::uint32_t image = 0; image < images; image += 3, ++sweep) {
+            for (std::uint64_t u = 0; u < units; ++u) latency[u] =
+                ((u * 109 + image * 17) % 19 < 4) ? 700 : 200;
+            for (std::uint64_t u = sweep % stride; u < units; u += stride)
+                scalar.observe(u, image, latency[u] < 440);
+            bulk.observe_sweep(image, sweep % stride, stride, latency, 440);
+        }
+        scalar.finish(); bulk.finish();
+        expect(scalar.offsets() == bulk.offsets(), "bulk offsets equal scalar");
+        expect(scalar.observed_units() == bulk.observed_units(), "bulk observed count equal scalar");
+        bool equal = scalar.periods().size() == bulk.periods().size();
+        if (equal) for (std::size_t p = 0; p < scalar.periods().size(); ++p)
+            equal &= scalar.periods()[p].start == bulk.periods()[p].start &&
+                     scalar.periods()[p].end == bulk.periods()[p].end;
+        expect(equal, "bulk periods equal scalar byte fields");
+        std::vector<double> times(images);
+        for (std::uint32_t i = 0; i < images; ++i) times[i] = 1 + (i % 7) * .1;
+        expect(scalar.resident_time(times) == bulk.resident_time(times), "bulk weighted exposure equal scalar");
+        std::vector<std::uint16_t> bytes(units, 32);
+        bytes.back() = 7;
+        expect(scalar.r_eff_bits(times, bytes) == bulk.r_eff_bits(times, bytes), "bulk R_eff equal scalar");
+    }
+    {
+        ResidencyMapBuilder bulk(5, 10);
+        std::vector<std::uint16_t> latency(5, 200);
+        expect(throws([&] { bulk.observe_sweep(0, 1, 2, latency, 440); }), "bulk must begin at phase zero");
+        bulk.observe_sweep(0, 0, 2, latency, 440);
+        expect(throws([&] { bulk.observe(0, 1, true); }), "scalar after bulk rejected");
+        expect(throws([&] { bulk.observe_sweep(0, 1, 2, latency, 440); }), "non-increasing sweep image rejected");
+        expect(throws([&] { bulk.observe_sweep(1, 1, 3, latency, 440); }), "changing sweep stride rejected");
+        bulk.observe_sweep(1, 1, 2, latency, 440);
+        bulk.finish();
+        expect(throws([&] { bulk.observe_sweep(2, 0, 2, latency, 440); }), "bulk after finish rejected");
+        ResidencyMapBuilder scalar(5, 10);
+        scalar.observe(0, 0, false);
+        expect(throws([&] { scalar.observe_sweep(1, 0, 2, latency, 440); }), "bulk after scalar rejected");
+    }
     if (failures == 0) {
         std::printf("GPU_M2D_RESIDENCY_MAP_TEST_PASS\n");
         return 0;

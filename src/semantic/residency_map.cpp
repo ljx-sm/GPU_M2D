@@ -1,4 +1,5 @@
 #include "gpu_m2d/residency_map.hpp"
+#include "gpu_m2d/probe_statistics.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -25,6 +26,9 @@ void ResidencyMapBuilder::observe(std::uint64_t unit, std::uint32_t image,
     if (finished_) {
         throw std::logic_error("residency map: observe() after finish()");
     }
+    if (sweeps_ != 0) {
+        throw std::logic_error("residency map: scalar observation after sweep API");
+    }
     if (unit >= units_ || image >= images_) {
         throw std::out_of_range("residency map: unit or image out of range");
     }
@@ -47,6 +51,31 @@ void ResidencyMapBuilder::observe(std::uint64_t unit, std::uint32_t image,
         closed_.push_back({static_cast<std::uint32_t>(unit), {open, image - 1}});
         open = kNone;
     }
+}
+
+void ResidencyMapBuilder::observe_sweep(std::uint32_t image, std::uint64_t phase,
+    std::uint64_t stride, const std::vector<std::uint16_t>& latency, std::uint32_t threshold) {
+    if (finished_ || image >= images_ || latency.size() != units_ || stride == 0 ||
+        phase != sweeps_ % stride || (sweeps_ == 0 && observed_units_ != 0) ||
+        (sweeps_ != 0 && (stride != sweep_stride_ || image <= last_sweep_image_))) {
+        throw std::logic_error("residency map: invalid or mixed sweep sequence");
+    }
+    const auto selected = observed_interval(0, units_, stride, phase);
+    const bool first = sweeps_ < stride;
+    if (first) observed_units_ += selected.count;
+    auto u = selected.first;
+    for (std::uint64_t k = 0; k < selected.count; ++k, u += stride) {
+        auto& open = open_start_[u];
+        if (latency[u] < threshold) {
+            if (open == kNone) open = first ? 0u : image;
+        } else if (open != kNone) {
+            closed_.push_back({static_cast<std::uint32_t>(u), {open, image - 1}});
+            open = kNone;
+        }
+    }
+    sweep_stride_ = stride;
+    last_sweep_image_ = image;
+    ++sweeps_;
 }
 
 void ResidencyMapBuilder::finish() {

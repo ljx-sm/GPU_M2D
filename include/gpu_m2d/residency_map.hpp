@@ -36,6 +36,12 @@ public:
     ResidencyMapBuilder(std::uint64_t units, std::uint32_t images);
 
     void observe(std::uint64_t unit, std::uint32_t image, bool resident);
+    // Equivalent to observe(u,image,latency[u]<threshold) for every unit in
+    // the regular phase/stride sweep. Check the sweep contract once, then
+    // update periods in the SAME ascending unit order as the scalar calls.
+    // Scalar and sweep APIs must not be mixed in one builder.
+    void observe_sweep(std::uint32_t image, std::uint64_t phase, std::uint64_t stride,
+                       const std::vector<std::uint16_t>& latency, std::uint32_t threshold);
     void finish();
 
     std::uint64_t units() const noexcept { return units_; }
@@ -78,6 +84,9 @@ private:
     std::uint32_t images_;
     bool finished_{false};
     std::uint64_t observed_units_{0};
+    std::uint64_t sweeps_{0};
+    std::uint64_t sweep_stride_{0};
+    std::uint32_t last_sweep_image_{kNone};
     std::vector<std::uint32_t> open_start_;  // kNone = no open period
     std::vector<std::uint32_t> last_seen_;   // kNone = never observed
     std::vector<Tagged> closed_;

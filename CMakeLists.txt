@@ -18,6 +18,11 @@ endif()
 option(GPU_M2D_BUILD_TESTS "Build GPU_M2D validation tests" ON)
 option(GPU_M2D_BUILD_TENSORRT_RUNNER
        "Build the optional ResNet-50 TensorRT G1.5 runner" OFF)
+option(GPU_M2D_FAST_CACHE_SHA256 "Use optimized SHA-256 for full input-cache payloads" OFF)
+option(GPU_M2D_L1_STAGING "Include the optional G14 L1 staging interface" OFF)
+if(GPU_M2D_FAST_CACHE_SHA256)
+    find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+endif()
 
 add_executable(gpu_m2d_g2_capability_probe
     apps/g2_capability_probe.cpp
@@ -72,6 +77,16 @@ if(GPU_M2D_BUILD_TESTS)
     target_link_libraries(test_residency_map PRIVATE gpu_m2d_semantic)
     add_test(NAME residency_map COMMAND test_residency_map)
 
+    add_executable(test_probe_statistics tests/test_probe_statistics.cpp)
+    target_include_directories(test_probe_statistics PRIVATE include)
+    add_test(NAME probe_statistics COMMAND test_probe_statistics)
+    if(GPU_M2D_FAST_CACHE_SHA256)
+        add_executable(test_cache_sha256 tests/test_cache_sha256.cpp)
+        target_include_directories(test_cache_sha256 PRIVATE include)
+        target_link_libraries(test_cache_sha256 PRIVATE OpenSSL::Crypto)
+        add_test(NAME cache_sha256 COMMAND test_cache_sha256)
+    endif()
+
     add_executable(test_cuda_injector tests/test_cuda_injector.cu)
     target_link_libraries(test_cuda_injector PRIVATE
         gpu_m2d_semantic
@@ -118,4 +133,12 @@ if(GPU_M2D_BUILD_TENSORRT_RUNNER)
     target_compile_options(gpu_m2d_resnet50_int8_g1_5 PRIVATE
         -Wall -Wextra -Wpedantic -Wno-deprecated-declarations
     )
+    if(GPU_M2D_L1_STAGING)
+        target_compile_definitions(gpu_m2d_resnet50_int8_g1_5 PRIVATE GPU_M2D_L1_STAGING=1)
+        set_target_properties(gpu_m2d_resnet50_int8_g1_5 PROPERTIES OUTPUT_NAME gpu_m2d_g14_l1)
+    endif()
+    if(GPU_M2D_FAST_CACHE_SHA256)
+        target_compile_definitions(gpu_m2d_resnet50_int8_g1_5 PRIVATE GPU_M2D_FAST_CACHE_SHA256=1)
+        target_link_libraries(gpu_m2d_resnet50_int8_g1_5 PRIVATE OpenSSL::Crypto)
+    endif()
 endif()

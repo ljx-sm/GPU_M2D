@@ -3,6 +3,9 @@
 #include "gpu_m2d/l2_probe.hpp"
 #include "gpu_m2d/residency_map.hpp"
 #include "gpu_m2d/tensor_mapping.hpp"
+#ifdef GPU_M2D_FAST_CACHE_SHA256
+#include "gpu_m2d/cache_sha256.hpp"
+#endif
 
 #include <NvInfer.h>
 #include <cuda.h>
@@ -554,6 +557,14 @@ struct Options {
     bool l2_probe_alternate{false};
     bool l2_probe_map{false};
     std::size_t l2_probe_passes{1};
+#ifdef GPU_M2D_L1_STAGING
+    std::string l1_reference, l1_plans, l1_schedule;
+    std::size_t l1_mapping_pad_mib{0};
+    std::size_t l1_clean_repeats{1};
+    enum class L1Check { None, Inventory, CleanControl, Measure };
+    L1Check l1_check{L1Check::None};
+    std::size_t l1_image{0};
+#endif
     // Injection-surface scoping (fault_model.WORKLOADS surface_excludes):
     // these allocations are neither probed nor part of the map; with an
     // expected surface the pass refuses unless the probed allocations sum
@@ -687,6 +698,33 @@ Options parse_options(int argc, char** argv) {
             options.campaign_release = value;
         } else if (key == "--campaign-cache-work") {
             options.campaign_cache_work = value;
+#ifdef GPU_M2D_L1_STAGING
+        } else if (key == "--l1-reference") {
+            options.l1_reference = value;
+        } else if (key == "--l1-plans") {
+            options.l1_plans = value;
+        } else if (key == "--l1-schedule") {
+            options.l1_schedule = value;
+        } else if (key == "--l1-inventory") {
+            if (value != "0" && value != "1") {
+                throw std::invalid_argument("--l1-inventory expects 0 or 1");
+            }
+            options.l1_check = value == "1" ? Options::L1Check::Inventory
+                                            : Options::L1Check::CleanControl;
+        } else if (key == "--l1-image") {
+            options.l1_image = std::stoull(value);
+        } else if (key == "--l1-measure") {
+            if (value != "1") throw std::invalid_argument("--l1-measure expects 1");
+            options.l1_check = Options::L1Check::Measure;
+        } else if (key == "--l1-mapping-pad-mib") {
+            options.l1_mapping_pad_mib = std::stoull(value);
+            if (options.l1_mapping_pad_mib > 1024)
+                throw std::invalid_argument("L1 checkpoint padding exceeds 1024 MiB");
+        } else if (key == "--l1-clean-repeats") {
+            options.l1_clean_repeats = std::stoull(value);
+            if (options.l1_clean_repeats < 1 || options.l1_clean_repeats > 16)
+                throw std::invalid_argument("L1 clean control supports 1 to 16 repetitions");
+#endif
         } else if (key == "--campaign-trials") {
             options.campaign_trials = std::stoull(value);
             if (options.campaign_trials == 0) {
@@ -870,6 +908,28 @@ Options parse_options(int argc, char** argv) {
         throw std::invalid_argument(
             "--campaign-work and --campaign-release must be given together");
     }
+#ifdef GPU_M2D_L1_STAGING
+    if (!options.l1_schedule.empty() && (options.l1_reference.empty() || options.l1_plans.empty())) {
+        throw std::invalid_argument("L1 schedule requires a reference and a plan directory");
+    }
+    if (options.l1_clean_repeats != 1 && options.l1_check != Options::L1Check::CleanControl) {
+        throw std::invalid_argument("L1 repeated timing requires clean control mode");
+    }
+    if (options.l1_mapping_pad_mib && (options.l1_reference.empty() || options.campaign_work.empty())) {
+        throw std::invalid_argument("L1 mapping padding requires the staging campaign mode");
+    }
+    if (options.l1_check != Options::L1Check::None) {
+        if (options.device != 0 || !options.campaign_work.empty() ||
+            !options.injection_work.empty() || !options.l1_plans.empty() ||
+            !options.l2_probe_out.empty() ||
+            (options.l1_check != Options::L1Check::CleanControl) != !options.l1_reference.empty()) {
+            throw std::invalid_argument("L1 checkpoint needs GPU 0 and a clean pass");
+        }
+    } else if ((!options.l1_reference.empty() || !options.l1_plans.empty()) &&
+               (options.device != 0 || options.campaign_work.empty() || options.l1_reference.empty())) {
+        throw std::invalid_argument("L1 staging requires GPU 0, --l1-reference and --campaign-work");
+    }
+#endif
     if (!options.campaign_work.empty() && !options.injection_work.empty()) {
         throw std::invalid_argument(
             "--campaign-* and --injection-* are mutually exclusive modes");
@@ -1193,6 +1253,12 @@ private:
     std::size_t fill_;
 };
 
+#ifdef GPU_M2D_FAST_CACHE_SHA256
+using CachePayloadHasher = gpu_m2d::CacheSha256;
+#else
+using CachePayloadHasher = Sha256;
+#endif
+
 std::string to_hex(const std::array<unsigned char, 32>& digest) {
     static const char kDigits[] = "0123456789abcdef";
     std::string out(64, '0');
@@ -1318,7 +1384,7 @@ bool load_image_cache(const std::string& cache_dir,
         const std::size_t total_bytes =
             image_count * floats_per_image * sizeof(float);
         out.assign(image_count * floats_per_image, 0.0F);
-        Sha256 hasher;
+        CachePayloadHasher hasher;
         std::vector<char> chunk(1u << 20);
         std::size_t done = 0;
         while (done < total_bytes) {
@@ -1359,7 +1425,7 @@ void store_image_cache(const std::string& cache_dir,
     const std::string tmp = path + ".tmp." + std::to_string(::getpid());
     try {
         std::filesystem::create_directories(cache_dir);
-        Sha256 hasher;
+        CachePayloadHasher hasher;
         hasher.update(blob.data(), blob.size() * sizeof(float));
         const std::array<unsigned char, 32> blob_sha = hasher.digest();
         std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
@@ -1994,7 +2060,11 @@ ImageOutcome run_campaign_image(nvinfer1::IExecutionContext& context,
                                 const std::vector<InjectionTarget>& probability_sites,
                                 void* class_base, std::size_t class_size,
                                 const std::vector<InjectionTarget>& class_sites,
-                                const std::function<void()>& before_enqueue = {}) {
+                                const std::function<void()>& before_enqueue = {}
+#ifdef GPU_M2D_L1_STAGING
+                                , const std::function<void()>& after_enqueue = {}
+#endif
+                                ) {
     check_cuda(cudaMemcpyAsync(binding_pointers[input_index], input_host,
                                input_bytes, cudaMemcpyHostToDevice,
                                stream.get()),
@@ -2016,6 +2086,9 @@ ImageOutcome run_campaign_image(nvinfer1::IExecutionContext& context,
     }
     check_cuda(cudaStreamSynchronize(stream.get()),
                "synchronize inference stream");
+#ifdef GPU_M2D_L1_STAGING
+    if (after_enqueue) after_enqueue();
+#endif
     for (const InjectionTarget& site : probability_sites) {
         static_cast<void>(gpu_m2d::flip_device_bit(
             probability_base, probability_size, site.byte_offset,
@@ -2515,10 +2588,10 @@ int run_l2_probe_pass(const Options& options,
                     }
                     histogram[r][std::min<std::size_t>(latency[u] / kBinCycles,
                                                        kBins - 1)]++;
-                    if (map) {
-                        map->observe(u, static_cast<std::uint32_t>(image),
-                                     latency[u] < prober.threshold_cycles());
-                    }
+                }
+                if (map) {
+                    map->observe_sweep(static_cast<std::uint32_t>(image),
+                        prober.last_phase(), prober.stride(), latency, prober.threshold_cycles());
                 }
             }
             check_cuda(cudaMemcpyAsync(input_device,
@@ -2689,6 +2762,14 @@ int main(int argc, char** argv) {
     try {
         std::setvbuf(stdout, nullptr, _IOLBF, 0);
         const Options options = parse_options(argc, argv);
+#ifdef GPU_M2D_L1_STAGING
+        const bool l1_inventory = options.l1_check == Options::L1Check::Inventory;
+        const bool l1_measure = options.l1_check == Options::L1Check::Measure;
+        const bool l1_checkpoint = options.l1_check != Options::L1Check::None;
+        const auto print_inventory_phase = [&](const char* phase) {
+            if (l1_checkpoint) std::cout << "M2D_L1_INVENTORY_PHASE " << phase << std::endl;
+        };
+#endif
 
         ObserverEmitter observer;
         observer.enabled = !options.observer_gate.empty();
@@ -2735,7 +2816,11 @@ int main(int argc, char** argv) {
         std::vector<Sample> campaign_samples;
         std::vector<float> campaign_input;
         const bool full_pass_mode =
-            !options.campaign_work.empty() || !options.l2_probe_out.empty();
+            !options.campaign_work.empty() || !options.l2_probe_out.empty()
+#ifdef GPU_M2D_L1_STAGING
+            || l1_checkpoint
+#endif
+            ;
         if (full_pass_mode) {
             campaign_samples = read_all_samples(options.sample_csv);
             if (options.sample_index >= campaign_samples.size()) {
@@ -2806,6 +2891,9 @@ int main(int argc, char** argv) {
         observer.event("PRE_ALLOC_GATE_OPEN");
 
         observer.event("CONTEXT_BEGIN");
+#ifdef GPU_M2D_L1_STAGING
+        print_inventory_phase("cuda_context");
+#endif
         int device_count = 0;
         check_cuda(cudaGetDeviceCount(&device_count), "cudaGetDeviceCount");
         if (options.device < 0 || options.device >= device_count) {
@@ -2820,6 +2908,18 @@ int main(int argc, char** argv) {
         check_cuda(cudaDeviceGetPCIBusId(pci_bus_id, sizeof(pci_bus_id), options.device),
                    "cudaDeviceGetPCIBusId");
         observer.event("CONTEXT_READY");
+#ifdef GPU_M2D_L1_STAGING
+        // This allocation stays outside the model and out of its fault surface.
+        // A fresh G2/G3 snapshot still verifies the actual pages of every target.
+        std::unique_ptr<void, decltype(&cudaFree)> l1_mapping_pad(nullptr, cudaFree);
+        if (options.l1_mapping_pad_mib) {
+            void* padding = nullptr;
+            check_cuda(cudaMalloc(&padding, options.l1_mapping_pad_mib * (std::size_t{1} << 20)),
+                       "allocate temporary L1 checkpoint mapping pad");
+            l1_mapping_pad.reset(padding);
+            std::cout << "M2D_L1_MAPPING_PAD mib=" << options.l1_mapping_pad_mib << std::endl;
+        }
+#endif
 
         for (const std::string& library : options.plugin_libs) {
             if (dlopen(library.c_str(), RTLD_NOW | RTLD_GLOBAL) == nullptr) {
@@ -2828,6 +2928,9 @@ int main(int argc, char** argv) {
             std::cout << "plugin library loaded: " << library << "\n";
         }
         observer.event("RUNTIME_BEGIN");
+#ifdef GPU_M2D_L1_STAGING
+        print_inventory_phase("create_infer_runtime");
+#endif
         TrtLogger logger;
         gpu_m2d::AllocationRegistry allocation_registry(run_id);
         TrackingGpuAllocator allocator(allocation_registry, options.device, &observer);
@@ -2839,6 +2942,9 @@ int main(int argc, char** argv) {
         runtime->setGpuAllocator(&allocator);
 
         allocator.set_phase("deserialize_engine");
+#ifdef GPU_M2D_L1_STAGING
+        print_inventory_phase("deserialize_engine");
+#endif
         std::unique_ptr<nvinfer1::ICudaEngine, TrtDeleter<nvinfer1::ICudaEngine>> engine(
             runtime->deserializeCudaEngine(engine_bytes.data(), engine_bytes.size()));
         if (!engine) {
@@ -2846,6 +2952,9 @@ int main(int argc, char** argv) {
         }
 
         allocator.set_phase("create_execution_context");
+#ifdef GPU_M2D_L1_STAGING
+        print_inventory_phase("create_execution_context");
+#endif
         std::unique_ptr<nvinfer1::IExecutionContext,
                         TrtDeleter<nvinfer1::IExecutionContext>> context(
             engine->createExecutionContext());
@@ -2900,6 +3009,23 @@ int main(int argc, char** argv) {
         CudaStream stream;
         Prediction clean{};
         std::vector<Prediction> campaign_clean;
+#ifdef GPU_M2D_L1_STAGING
+        using L1Begin = int (*)(int, const char*);
+        using L1End = int (*)(const char*);
+        using L1Close = int (*)();
+        L1Begin l1_begin = nullptr;
+        L1End l1_end = nullptr;
+        L1Close l1_close = nullptr;
+        const bool l1_reference = !options.l1_reference.empty();
+        if (l1_reference) {
+            l1_begin = reinterpret_cast<L1Begin>(dlsym(RTLD_DEFAULT, "m2d_l1_begin"));
+            l1_end = reinterpret_cast<L1End>(dlsym(RTLD_DEFAULT, "m2d_l1_end"));
+            l1_close = reinterpret_cast<L1Close>(dlsym(RTLD_DEFAULT, "m2d_l1_close"));
+            if (!l1_begin || !l1_end || !l1_close || options.l1_image >= campaign_samples.size()) {
+                throw std::runtime_error("L1 backend not loaded or image is out of range");
+            }
+        }
+#endif
         if (!full_pass_mode) {
             allocator.set_phase("clean_inference");
             observer.event("CLEAN_INFERENCE_BEGIN");
@@ -2917,12 +3043,16 @@ int main(int argc, char** argv) {
             // records.
             allocator.set_phase("clean_pass");
             observer.event("CLEAN_PASS_BEGIN");
+#ifdef GPU_M2D_L1_STAGING
+            print_inventory_phase("clean_inference");
+#endif
             void* clean_probability_base =
                 binding_pointers[probability_binding.index];
             void* clean_class_base = binding_pointers[class_binding.index];
             for (std::size_t image_index = 0;
                  image_index < campaign_samples.size(); ++image_index) {
-                const ImageOutcome outcome = run_campaign_image(
+                const auto run_clean_image = [&] {
+                    return run_campaign_image(
                     *context, binding_pointers, input_binding.index,
                     &campaign_input[image_index * input_binding.element_count],
                     input_binding.size_bytes, probability_binding.index,
@@ -2931,6 +3061,8 @@ int main(int argc, char** argv) {
                     input_binding.size_bytes, {}, clean_probability_base,
                     probability_binding.size_bytes, {}, clean_class_base,
                     class_binding.size_bytes, {});
+                };
+                const ImageOutcome outcome = run_clean_image();
                 if (!outcome.valid) {
                     throw std::runtime_error(
                         "clean pass image " + std::to_string(image_index) +
@@ -2938,6 +3070,62 @@ int main(int argc, char** argv) {
                 }
                 campaign_clean.push_back(
                     Prediction{outcome.probability, outcome.class_index});
+#ifdef GPU_M2D_L1_STAGING
+                if (options.l1_check == Options::L1Check::CleanControl) {
+                    for (std::size_t repeat = 1; repeat < options.l1_clean_repeats; ++repeat) {
+                        const auto control = run_clean_image();
+                        if (!control.valid || control.class_index != outcome.class_index ||
+                            control.probability != outcome.probability)
+                            throw std::runtime_error("L1 clean control changed its output");
+                    }
+                    std::cout << "M2D_L1_CLEAN_CONTROL_VERIFIED class=" << outcome.class_index
+                              << " probability=" << outcome.probability << std::endl;
+                    if (image_index + 1 == campaign_samples.size()) return 0;
+                    continue;
+                }
+                if (l1_reference && (l1_measure || l1_inventory || image_index == options.l1_image)) {
+                    print_inventory_phase("inventory_inference");
+                    const auto suffix = (l1_measure || l1_inventory) && campaign_samples.size() > 1
+                                            ? "." + std::to_string(image_index) : "";
+                    const auto trace_path = options.l1_reference + suffix;
+                    if (l1_measure)
+                        std::cout << "M2D_L1_MEASURE_IMAGE " << image_index << std::endl;
+                    const char* path = trace_path.c_str();
+                    const auto observed = run_campaign_image(
+                        *context, binding_pointers, input_binding.index,
+                        &campaign_input[image_index * input_binding.element_count],
+                        input_binding.size_bytes, probability_binding.index,
+                        class_binding.index, stream, options.class_count,
+                        binding_pointers[input_binding.index], input_binding.size_bytes,
+                        {}, clean_probability_base, probability_binding.size_bytes,
+                        {}, clean_class_base, class_binding.size_bytes, {},
+                        [&] {
+                            if (l1_begin(l1_measure ? 3 : l1_inventory ? 2 : 0, path)) {
+                                throw std::runtime_error("L1 capture begin failed");
+                            }
+                        },
+                        [&] {
+                            if (l1_end(path)) throw std::runtime_error("L1 capture validation failed");
+                        });
+                    if (!observed.valid || observed.class_index != outcome.class_index ||
+                        std::memcmp(&observed.probability, &outcome.probability, sizeof(outcome.probability))) {
+                        throw std::runtime_error("L1 trace is not output neutral");
+                    }
+                    std::cout << "M2D_L1_REFERENCE_NEUTRAL image=" << image_index << std::endl;
+                    if (l1_measure) {
+                        write_allocation_registry(options.output_prefix + suffix + "_allocations.csv",
+                                                  allocation_registry);
+                        if (image_index + 1 == campaign_samples.size()) {
+                            if (l1_close()) throw std::runtime_error("L1 measure close failed");
+                            return 0;
+                        }
+                    }
+                    if (l1_inventory && image_index + 1 == campaign_samples.size()) {
+                        if (l1_close()) throw std::runtime_error("L1 inventory close failed");
+                        return 0;
+                    }
+                }
+#endif
             }
             write_g5_clean_pass(options.output_prefix + "_g5_clean_pass.csv",
                                 campaign_samples, campaign_clean);
@@ -2998,6 +3186,31 @@ int main(int argc, char** argv) {
         observer.event("CAMPAIGN_WORK_BEGIN");
         const std::vector<std::vector<CampaignSite>> campaign_trials =
             read_campaign_work(options.campaign_work, options.campaign_trials);
+ #ifdef GPU_M2D_L1_STAGING
+        std::vector<std::vector<std::size_t>> scheduled_l1(campaign_trials.size());
+        if (!options.l1_schedule.empty()) {
+            std::ifstream schedule(options.l1_schedule);
+            std::string record;
+            if (!std::getline(schedule, record) || record != "trial_index,image_index") {
+                throw std::runtime_error("invalid L1 schedule header");
+            }
+            std::size_t previous_trial = 0;
+            while (std::getline(schedule, record)) {
+                const auto fields = split_csv_line(record);
+                if (fields.size() != 2) throw std::runtime_error("invalid L1 schedule row");
+                const auto trial = std::stoull(fields[0]);
+                const auto image = std::stoull(fields[1]);
+                if (trial >= scheduled_l1.size() || trial < previous_trial ||
+                    image >= campaign_samples.size() ||
+                    (!scheduled_l1[trial].empty() && image <= scheduled_l1[trial].back())) {
+                    throw std::runtime_error("out-of-range, duplicate or unordered L1 schedule row");
+                }
+                scheduled_l1[trial].push_back(image);
+                previous_trial = trial;
+            }
+            if (schedule.bad()) throw std::runtime_error("cannot read L1 schedule");
+        }
+#endif
         campaign_trials_run = campaign_trials.size();
         if (campaign_trials_run == 0) {
             throw std::runtime_error("campaign work file has no trials");
@@ -3385,6 +3598,18 @@ int main(int argc, char** argv) {
             for (std::size_t image_index = 0; image_index < images_total;
                  ++image_index) {
                 const Prediction& clean_record = campaign_clean[image_index];
+#ifdef GPU_M2D_L1_STAGING
+                const bool l1_sparse = !options.l1_schedule.empty();
+                const auto& scheduled = scheduled_l1[trial_index];
+                const bool l1_selected = !options.l1_plans.empty() &&
+                    (l1_sparse ? std::binary_search(scheduled.begin(), scheduled.end(), image_index)
+                               : image_index == options.l1_image);
+                const std::string l1_plan = l1_selected
+                    ? (std::filesystem::path(options.l1_plans) /
+                       ("trial_" + std::to_string(trial_index) +
+                        (l1_sparse ? "_image_" + std::to_string(image_index) : "") + ".l1plan")).string()
+                    : std::string{};
+#endif
                 G5ImageRow row;
                 row.trial_index = trial_index;
                 row.image_index = image_index;
@@ -3400,7 +3625,24 @@ int main(int argc, char** argv) {
                     input_binding.size_bytes, input_sites, probability_base,
                     probability_binding.size_bytes, probability_sites,
                     class_base, class_binding.size_bytes, class_sites,
-                    [&] { apply_cache(image_index); });
+                    [&] {
+                        apply_cache(image_index);
+#ifdef GPU_M2D_L1_STAGING
+                        if (l1_selected) {
+                            std::cout << "M2D_L1_DELIVERY_BEGIN trial=" << trial_index
+                                      << " image=" << image_index << std::endl;
+                            if (l1_begin(1, l1_plan.c_str()))
+                                throw std::runtime_error("L1 replay begin failed");
+                        }
+#endif
+                    }
+#ifdef GPU_M2D_L1_STAGING
+                    , [&] {
+                        if (l1_selected && l1_end(l1_plan.c_str()))
+                            throw std::runtime_error("L1 replay validation failed");
+                    }
+#endif
+                    );
                 remove_cache(image_index, !outcome.valid);
                 images_evaluated++;
                 last_evaluated = image_index;
@@ -3977,6 +4219,9 @@ int main(int argc, char** argv) {
             observer.event("HOLD_END");
         }
         observer.event("TEARDOWN_BEGIN");
+#ifdef GPU_M2D_L1_STAGING
+        if (l1_close && l1_close()) throw std::runtime_error("L1 checkpoint teardown failed");
+#endif
         // Explicit teardown in the natural destruction order so the observer
         // sees every allocation free before PROCESS_END. The binding FREE
         // events are emitted here because DeviceBuffer destruction goes
@@ -3996,6 +4241,9 @@ int main(int argc, char** argv) {
         context.reset();
         engine.reset();
         runtime.reset();
+#ifdef GPU_M2D_L1_STAGING
+        l1_mapping_pad.reset();
+#endif
         observer.event("PROCESS_END");
         return 0;
     } catch (const std::exception& error) {
