@@ -1,5 +1,9 @@
 # GPU_M2D
 
+Current work (2026-12-16): G15 extends the Figure 9 model-scale comparison to
+six more INT8 models. EfficientNet-B4, ViT-S and ViT-L are complete and the
+campaign continues on GPU 0; see [tools/g15_scale/README.md](tools/g15_scale/README.md).
+
 GPU-side memory-aware fault injection for DNN inference. The project extends
 REMU's dual-addressing method from CPU/LPDDR memory to discrete NVIDIA GPU
 device memory and RTX 4090 GDDR6X:
@@ -8,12 +12,15 @@ device memory and RTX 4090 GDDR6X:
 Tensor / allocation byte / bit <-> GPU VA <-> GPU PA <-> GDDR6X bank / row
 ```
 
-Workloads: ResNet-50 INT8 on RESISC45 (the G5 campaign) and six ImageNet-1K
-INT8 TensorRT models (the G7-v2 campaign). GDDR faults are materialized as
-device-memory bit flips; the GPU cache hierarchy is outside the fault model
-and DQ-level placement is unsupported.
+Workloads: ResNet-50 INT8 on RESISC45 (the G5 campaign) and ImageNet-1K INT8
+TensorRT models (the six G7-v2 models and the G11/G15 scale extensions). GDDR
+faults are materialized as device-memory bit flips. G8 adds a residency-aware
+L2 data-fault model, G9 compares integer precisions, G10 adds Host
+engine-loading DRAM/L1D faults before the GPU protocol, G12 evaluates ideal ECC
+and G13 the SRAM/DRAM rate ratio rho. GPU L1 and shared memory were analysed in
+G14 and scoped out as second-order surfaces; DQ-level placement is unsupported.
 
-## Status (2026-09-29)
+## Status (2026-12-16)
 
 | Phase | Scope | Status | Details |
 | --- | --- | --- | --- |
@@ -24,6 +31,14 @@ and DQ-level placement is unsupported.
 | G5 | Fault-injection campaign, ResNet-50/RESISC45, 9 BER levels | complete 2026-09-22, 19 campaigns VERIFIED | [fault model](docs/G5_FAULT_MODEL.md) |
 | G6 | Attribution analysis of the G5 campaign | complete 2026-09-22 | [G6](docs/G6_ANALYSIS.md) |
 | G7-v2 | Six ImageNet-1K INT8 models, 7 BER levels each | complete 2026-09-29 | [results](docs/G7V2_RESULTS.md), [prep](tools/g7_prep/README.md) |
+| G8 | Residency-aware L2 cache faults, six models x 7 levels x 3 modes (rho 1, 10) | complete 2026-10-18 | [plan](docs/G8_CACHE_FAULT_PLAN.md), [rho 10 results](docs/G8_T4_RHO10_RESULTS.md) |
+| G9 | Integer precision INT4 / INT8 / INT16 | complete 2026-10-25 | [comparison](docs/G9_QUANTIZATION_COMPARISON.md) |
+| G10 | Host engine-loading DRAM/L1D faults + GPU DRAM/L2, six models | 4,199 of 4,200 trials resolved (1 protocol-missing) | [protocol](docs/G10_HOST_GPU_JOINT_PROTOCOL.md) |
+| G11 | Model scale: ResNet-101/152, DeiT-T/B, DRAM + L2 | complete 2026-11-13, 28 levels VERIFIED | [protocol](docs/G11_MODEL_SCALE_PROTOCOL_2026-11-12.md) |
+| G12 | Ideal ECC (single-bit-upset correction) for GDDR and L2 | complete 2026-11-14 | [protocol](docs/G12_IDEAL_ECC_PROTOCOL_2026-11-13.md) |
+| G13 | SRAM/DRAM rate-ratio sensitivity (rho 1 vs 100) | complete 2026-11-16 | [protocol](docs/G13_RHO_SENSITIVITY_PROTOCOL_2026-11-14.md) |
+| G14 | GPU L1 + shared-memory exposure (NVBit replay) | complete 2026-12-08; at most 5.8 % of L2 source bits, scoped out | [analysis](docs/M2D_GPU_L1_SHARED_EXPLAINED_ZH.md) |
+| G15 | Model scale: EfficientNet-B4, ViT-S/L, Swin-B/L, MobileNetV3-L-1.5d | in progress; B4, ViT-S, ViT-L complete | [README](tools/g15_scale/README.md) |
 
 The research plan with the full dated status log is
 [GPU_SIDE_REMU_RESEARCH_PLAN.md](GPU_SIDE_REMU_RESEARCH_PLAN.md).
