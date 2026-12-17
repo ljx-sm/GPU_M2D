@@ -1,0 +1,50 @@
+{
+  "efficientnet_b4": {
+    "display": "EfficientNet-B4",
+    "checkpoint": "efficientnet_b4.ra2_in1k",
+    "revision": "442c00e15609ff467772913d230768706a406aca",
+    "bytes": 77933206,
+    "sha256": "8030f9c929ed71a06728db4b61323960e573b463e68f310bd1bfb31ed62cbf91",
+    "base": "efficientnet_b0"
+  },
+  "vit_small_patch16_224": {
+    "display": "ViT-S",
+    "checkpoint": "vit_small_patch16_224.augreg_in1k",
+    "revision": "d01bbafd7491e7caeb940a9ceda55eb8f0f99f53",
+    "bytes": 88216496,
+    "sha256": "c20a91d93f4757b0f581519f21ad91a875cf041764873a7a5bccc8e36f360dbf",
+    "base": "vit_base_patch16_224"
+  },
+  "vit_large_patch16_224": {
+    "display": "ViT-L",
+    "checkpoint": "vit_large_patch16_224.augreg_in21k_ft_in1k",
+    "revision": "0930ab3308b84cb2ae091a4a80703c459412a4c7",
+    "bytes": 1217334682,
+    "sha256": "109390825a5bada2864f1b74445a63d29c51ef079c349644bc98996c452f6cf1",
+    "base": "vit_base_patch16_224"
+  },
+  "swin_base_patch4_window7_224": {
+    "display": "Swin-B",
+    "checkpoint": "swin_base_patch4_window7_224.ms_in1k",
+    "revision": "160443c7878650977f11a3a89d4ed685b001a304",
+    "bytes": 352685652,
+    "sha256": "6544e46498082f24e90b3e5269d909dad03aa016db8711777313c162e136420c",
+    "base": "swin_tiny_patch4_window7_224"
+  },
+  "swin_large_patch4_window7_224": {
+    "display": "Swin-L",
+    "checkpoint": "swin_large_patch4_window7_224.ms_in22k_ft_in1k",
+    "revision": "e05e58ff5362edd212120dffaff3206a633c5534",
+    "bytes": 787742820,
+    "sha256": "ccdcb5b425de65ed85875d5897681a72f7406c3fc07e087e933bace0c83807fd",
+    "base": "swin_tiny_patch4_window7_224"
+  },
+  "mobilenetv3_large_150d": {
+    "display": "MobileNetV3-Large-1.5d",
+    "checkpoint": "mobilenetv3_large_150d.ra4_e3600_r256_in1k",
+    "revision": "92b3f921d04fa9700ff7e9a648fe06a5592d8f22",
+    "bytes": 58742936,
+    "sha256": "00d7ed51bf5423cad6151e86eb8c91211b534bd1ecc06be84eaa1145faf607ea",
+    "base": "mobilenetv3_large_100"
+  }
+}

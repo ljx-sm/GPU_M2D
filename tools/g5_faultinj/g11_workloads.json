@@ -1,0 +1,794 @@
+{
+  "g11_imagenet1k_deit_base_patch16_224": {
+    "bootstrap_json": "/data1/luojx/GPU_M2D/artifacts/g11_scale/bootstrap/deit_base_patch16_224/run_bootstrap_gpu0_1794541476479680350/bootstrap.json",
+    "cache_alloc_classes": {
+      "engine_written": [
+        "trt-internal-4"
+      ],
+      "read_only": [
+        "trt-internal-0",
+        "trt-internal-1",
+        "trt-internal-2",
+        "trt-internal-3"
+      ]
+    },
+    "cache_class_evidence": [
+      "run_L7_gpu0_1794541530167571759"
+    ],
+    "engine_sha256": "fb744ada21b585b0442125ffa5c77c83360ab53dd21eb77a963e637a7931bb53",
+    "full_injection_surface": true,
+    "levels": [
+      {
+        "ber": 1e-07,
+        "bits": 75,
+        "d": 10,
+        "level": "L1",
+        "s": 28,
+        "t": 9
+      },
+      {
+        "ber": 5e-07,
+        "bits": 375,
+        "d": 47,
+        "level": "L2",
+        "s": 140,
+        "t": 47
+      },
+      {
+        "ber": 1e-06,
+        "bits": 751,
+        "d": 94,
+        "level": "L3",
+        "s": 281,
+        "t": 94
+      },
+      {
+        "ber": 3e-06,
+        "bits": 2253,
+        "d": 281,
+        "level": "L4",
+        "s": 845,
+        "t": 282
+      },
+      {
+        "ber": 5e-06,
+        "bits": 3755,
+        "d": 470,
+        "level": "L5",
+        "s": 1408,
+        "t": 469
+      },
+      {
+        "ber": 7e-06,
+        "bits": 5257,
+        "d": 657,
+        "level": "L6",
+        "s": 1972,
+        "t": 657
+      },
+      {
+        "ber": 1e-05,
+        "bits": 7509,
+        "d": 938,
+        "level": "L7",
+        "s": 2816,
+        "t": 939
+      }
+    ],
+    "resident_bytes_nominal": 93867728
+  },
+  "g11_imagenet1k_deit_tiny_patch16_224": {
+    "bootstrap_json": "/data1/luojx/GPU_M2D/artifacts/g11_scale/bootstrap/deit_tiny_patch16_224/run_bootstrap_gpu0_1794539313267772508/bootstrap.json",
+    "cache_alloc_classes": {
+      "engine_written": [
+        "trt-internal-4"
+      ],
+      "read_only": [
+        "trt-internal-0",
+        "trt-internal-1",
+        "trt-internal-2",
+        "trt-internal-3"
+      ]
+    },
+    "cache_class_evidence": [
+      "run_L7_gpu0_1794539379744079834",
+      "run_L7_gpu0_1794539694741867198"
+    ],
+    "engine_sha256": "cab68efeb3c4125515dc64641f38d11616d13538b897b3f4db786cb9e792060e",
+    "full_injection_surface": true,
+    "levels": [
+      {
+        "ber": 1e-07,
+        "bits": 6,
+        "d": 0,
+        "level": "L1",
+        "s": 3,
+        "t": 1
+      },
+      {
+        "ber": 5e-07,
+        "bits": 32,
+        "d": 4,
+        "level": "L2",
+        "s": 12,
+        "t": 4
+      },
+      {
+        "ber": 1e-06,
+        "bits": 64,
+        "d": 8,
+        "level": "L3",
+        "s": 24,
+        "t": 8
+      },
+      {
+        "ber": 3e-06,
+        "bits": 192,
+        "d": 24,
+        "level": "L4",
+        "s": 72,
+        "t": 24
+      },
+      {
+        "ber": 5e-06,
+        "bits": 320,
+        "d": 40,
+        "level": "L5",
+        "s": 120,
+        "t": 40
+      },
+      {
+        "ber": 7e-06,
+        "bits": 448,
+        "d": 56,
+        "level": "L6",
+        "s": 168,
+        "t": 56
+      },
+      {
+        "ber": 1e-05,
+        "bits": 641,
+        "d": 80,
+        "level": "L7",
+        "s": 241,
+        "t": 80
+      }
+    ],
+    "resident_bytes_nominal": 8008400
+  },
+  "g11_imagenet1k_efficientnet_b4": {
+    "bootstrap_json": "/data1/luojx/GPU_M2D/artifacts/g15_scale/bootstrap/efficientnet_b4/run_bootstrap_gpu0_1797355313355106191/bootstrap.json",
+    "cache_alloc_classes": {
+      "engine_written": [
+        "trt-internal-7"
+      ],
+      "read_only": [
+        "trt-internal-0",
+        "trt-internal-1",
+        "trt-internal-2",
+        "trt-internal-3",
+        "trt-internal-4",
+        "trt-internal-6"
+      ]
+    },
+    "cache_class_evidence": [
+      "run_L4_gpu0_1797385247361411855",
+      "run_L7_gpu0_1797356340839362534",
+      "run_L7_gpu0_1797357039324293073"
+    ],
+    "cache_idle_full_residency": false,
+    "engine_sha256": "0861fd3da72bfc33178927451357ed1c58ca18f270073f9fe09e016493466971",
+    "full_injection_surface": false,
+    "levels": [
+      {
+        "ber": 1e-07,
+        "bits": 32,
+        "d": 4,
+        "level": "L1",
+        "s": 12,
+        "t": 4
+      },
+      {
+        "ber": 5e-07,
+        "bits": 158,
+        "d": 20,
+        "level": "L2",
+        "s": 58,
+        "t": 20
+      },
+      {
+        "ber": 1e-06,
+        "bits": 316,
+        "d": 40,
+        "level": "L3",
+        "s": 119,
+        "t": 39
+      },
+      {
+        "ber": 3e-06,
+        "bits": 948,
+        "d": 119,
+        "level": "L4",
+        "s": 356,
+        "t": 118
+      },
+      {
+        "ber": 5e-06,
+        "bits": 1581,
+        "d": 197,
+        "level": "L5",
+        "s": 593,
+        "t": 198
+      },
+      {
+        "ber": 7e-06,
+        "bits": 2213,
+        "d": 276,
+        "level": "L6",
+        "s": 830,
+        "t": 277
+      },
+      {
+        "ber": 1e-05,
+        "bits": 3161,
+        "d": 395,
+        "level": "L7",
+        "s": 1186,
+        "t": 395
+      }
+    ],
+    "resident_bytes_nominal": 39513512,
+    "surface_excludes": [
+      "trt-internal-5"
+    ]
+  },
+  "g11_imagenet1k_mobilenetv3_large_150d": {
+    "bootstrap_json": "/data1/luojx/GPU_M2D/artifacts/g15_scale/bootstrap/mobilenetv3_large_150d/run_bootstrap_gpu0_1797355651210620800/bootstrap.json",
+    "cache_alloc_classes": {
+      "engine_written": [
+        "trt-internal-7"
+      ],
+      "read_only": [
+        "trt-internal-0",
+        "trt-internal-1",
+        "trt-internal-2",
+        "trt-internal-3",
+        "trt-internal-4",
+        "trt-internal-5",
+        "trt-internal-6"
+      ]
+    },
+    "cache_class_evidence": [
+      "run_L7_gpu0_1797366095251294856",
+      "run_L7_gpu0_1797366643086147341"
+    ],
+    "engine_sha256": "e92c8b0a0735144923341c306b48492919c20ea5f1af3c5be0381500491c44b9",
+    "full_injection_surface": true,
+    "levels": [
+      {
+        "ber": 1e-07,
+        "bits": 22,
+        "d": 2,
+        "level": "L1",
+        "s": 9,
+        "t": 3
+      },
+      {
+        "ber": 5e-07,
+        "bits": 109,
+        "d": 13,
+        "level": "L2",
+        "s": 41,
+        "t": 14
+      },
+      {
+        "ber": 1e-06,
+        "bits": 217,
+        "d": 27,
+        "level": "L3",
+        "s": 82,
+        "t": 27
+      },
+      {
+        "ber": 3e-06,
+        "bits": 652,
+        "d": 82,
+        "level": "L4",
+        "s": 245,
+        "t": 81
+      },
+      {
+        "ber": 5e-06,
+        "bits": 1086,
+        "d": 136,
+        "level": "L5",
+        "s": 406,
+        "t": 136
+      },
+      {
+        "ber": 7e-06,
+        "bits": 1521,
+        "d": 190,
+        "level": "L6",
+        "s": 571,
+        "t": 190
+      },
+      {
+        "ber": 1e-05,
+        "bits": 2172,
+        "d": 272,
+        "level": "L7",
+        "s": 815,
+        "t": 271
+      }
+    ],
+    "resident_bytes_nominal": 27152808
+  },
+  "g11_imagenet1k_resnet101": {
+    "bootstrap_json": "/data1/luojx/GPU_M2D/artifacts/g11_scale/bootstrap/resnet101/run_bootstrap_gpu0_1794536611241444481/bootstrap.json",
+    "cache_alloc_classes": {
+      "engine_written": [
+        "trt-internal-3"
+      ],
+      "read_only": [
+        "trt-internal-0",
+        "trt-internal-1",
+        "trt-internal-2"
+      ]
+    },
+    "cache_class_evidence": [
+      "run_L7_gpu0_1794536785226887443"
+    ],
+    "engine_sha256": "f93eb1024cd0ce811f36043b9221acc9ddd34955938ddac77a45996506f2b273",
+    "full_injection_surface": true,
+    "levels": [
+      {
+        "ber": 1e-07,
+        "bits": 39,
+        "d": 5,
+        "level": "L1",
+        "s": 14,
+        "t": 5
+      },
+      {
+        "ber": 5e-07,
+        "bits": 193,
+        "d": 24,
+        "level": "L2",
+        "s": 73,
+        "t": 24
+      },
+      {
+        "ber": 1e-06,
+        "bits": 385,
+        "d": 48,
+        "level": "L3",
+        "s": 145,
+        "t": 48
+      },
+      {
+        "ber": 3e-06,
+        "bits": 1156,
+        "d": 145,
+        "level": "L4",
+        "s": 434,
+        "t": 144
+      },
+      {
+        "ber": 5e-06,
+        "bits": 1927,
+        "d": 241,
+        "level": "L5",
+        "s": 722,
+        "t": 241
+      },
+      {
+        "ber": 7e-06,
+        "bits": 2698,
+        "d": 337,
+        "level": "L6",
+        "s": 1013,
+        "t": 337
+      },
+      {
+        "ber": 1e-05,
+        "bits": 3854,
+        "d": 482,
+        "level": "L7",
+        "s": 1444,
+        "t": 482
+      }
+    ],
+    "resident_bytes_nominal": 48173068
+  },
+  "g11_imagenet1k_resnet152": {
+    "bootstrap_json": "/data1/luojx/GPU_M2D/artifacts/g11_scale/bootstrap/resnet152/run_bootstrap_gpu0_1794538552786938966/bootstrap.json",
+    "cache_alloc_classes": {
+      "engine_written": [
+        "trt-internal-3"
+      ],
+      "read_only": [
+        "trt-internal-0",
+        "trt-internal-1",
+        "trt-internal-2"
+      ]
+    },
+    "cache_class_evidence": [
+      "run_L7_gpu0_1794538601711754535"
+    ],
+    "engine_sha256": "0ac9fab7e27b2f765dc6647d51a95602bd3a0f5d3f2efe14ecf218f33247a16c",
+    "full_injection_surface": true,
+    "levels": [
+      {
+        "ber": 1e-07,
+        "bits": 51,
+        "d": 7,
+        "level": "L1",
+        "s": 19,
+        "t": 6
+      },
+      {
+        "ber": 5e-07,
+        "bits": 256,
+        "d": 32,
+        "level": "L2",
+        "s": 96,
+        "t": 32
+      },
+      {
+        "ber": 1e-06,
+        "bits": 513,
+        "d": 64,
+        "level": "L3",
+        "s": 193,
+        "t": 64
+      },
+      {
+        "ber": 3e-06,
+        "bits": 1539,
+        "d": 193,
+        "level": "L4",
+        "s": 577,
+        "t": 192
+      },
+      {
+        "ber": 5e-06,
+        "bits": 2565,
+        "d": 320,
+        "level": "L5",
+        "s": 962,
+        "t": 321
+      },
+      {
+        "ber": 7e-06,
+        "bits": 3590,
+        "d": 449,
+        "level": "L6",
+        "s": 1345,
+        "t": 449
+      },
+      {
+        "ber": 1e-05,
+        "bits": 5129,
+        "d": 641,
+        "level": "L7",
+        "s": 1924,
+        "t": 641
+      }
+    ],
+    "resident_bytes_nominal": 64112652
+  },
+  "g11_imagenet1k_swin_base_patch4_window7_224": {
+    "bootstrap_json": "/data1/luojx/GPU_M2D/artifacts/g15_scale/bootstrap/swin_base_patch4_window7_224/run_bootstrap_gpu0_1797355582076558312/bootstrap.json",
+    "cache_alloc_classes": {
+      "engine_written": [
+        "trt-internal-4"
+      ],
+      "read_only": [
+        "trt-internal-0",
+        "trt-internal-1",
+        "trt-internal-2",
+        "trt-internal-3"
+      ]
+    },
+    "cache_class_evidence": [
+      "run_L7_gpu0_1797364113559893217"
+    ],
+    "engine_sha256": "0335830212915f8760b1da5befbb86fbbe656eec84b80203fb415fec2ad4e1d9",
+    "full_injection_surface": true,
+    "levels": [
+      {
+        "ber": 1e-07,
+        "bits": 88,
+        "d": 11,
+        "level": "L1",
+        "s": 33,
+        "t": 11
+      },
+      {
+        "ber": 5e-07,
+        "bits": 441,
+        "d": 55,
+        "level": "L2",
+        "s": 166,
+        "t": 55
+      },
+      {
+        "ber": 1e-06,
+        "bits": 882,
+        "d": 110,
+        "level": "L3",
+        "s": 332,
+        "t": 110
+      },
+      {
+        "ber": 3e-06,
+        "bits": 2646,
+        "d": 331,
+        "level": "L4",
+        "s": 991,
+        "t": 331
+      },
+      {
+        "ber": 5e-06,
+        "bits": 4409,
+        "d": 551,
+        "level": "L5",
+        "s": 1654,
+        "t": 551
+      },
+      {
+        "ber": 7e-06,
+        "bits": 6173,
+        "d": 771,
+        "level": "L6",
+        "s": 2315,
+        "t": 772
+      },
+      {
+        "ber": 1e-05,
+        "bits": 8819,
+        "d": 1103,
+        "level": "L7",
+        "s": 3307,
+        "t": 1102
+      }
+    ],
+    "resident_bytes_nominal": 110236160
+  },
+  "g11_imagenet1k_swin_large_patch4_window7_224": {
+    "bootstrap_json": "/data1/luojx/GPU_M2D/artifacts/g15_scale/bootstrap/swin_large_patch4_window7_224/run_bootstrap_gpu0_1797356241874556146/bootstrap.json",
+    "cache_alloc_classes": {
+      "engine_written": [
+        "trt-internal-4"
+      ],
+      "read_only": [
+        "trt-internal-0",
+        "trt-internal-1",
+        "trt-internal-2",
+        "trt-internal-3"
+      ]
+    },
+    "cache_class_evidence": [
+      "run_L7_gpu0_1797364964458396184"
+    ],
+    "engine_sha256": "c6c2123125b3bf4035164b0512f9d4518c9c6a6349ddc0c3fbf23f2df07202e2",
+    "full_injection_surface": true,
+    "levels": [
+      {
+        "ber": 1e-07,
+        "bits": 184,
+        "d": 23,
+        "level": "L1",
+        "s": 69,
+        "t": 23
+      },
+      {
+        "ber": 5e-07,
+        "bits": 918,
+        "d": 115,
+        "level": "L2",
+        "s": 343,
+        "t": 115
+      },
+      {
+        "ber": 1e-06,
+        "bits": 1836,
+        "d": 230,
+        "level": "L3",
+        "s": 689,
+        "t": 229
+      },
+      {
+        "ber": 3e-06,
+        "bits": 5508,
+        "d": 689,
+        "level": "L4",
+        "s": 2066,
+        "t": 688
+      },
+      {
+        "ber": 5e-06,
+        "bits": 9180,
+        "d": 1148,
+        "level": "L5",
+        "s": 3443,
+        "t": 1147
+      },
+      {
+        "ber": 7e-06,
+        "bits": 12852,
+        "d": 1607,
+        "level": "L6",
+        "s": 4820,
+        "t": 1606
+      },
+      {
+        "ber": 1e-05,
+        "bits": 18360,
+        "d": 2295,
+        "level": "L7",
+        "s": 6885,
+        "t": 2295
+      }
+    ],
+    "resident_bytes_nominal": 229499136
+  },
+  "g11_imagenet1k_vit_large_patch16_224": {
+    "bootstrap_json": "/data1/luojx/GPU_M2D/artifacts/g15_scale/bootstrap/vit_large_patch16_224/run_bootstrap_gpu0_1797356200671878379/bootstrap.json",
+    "cache_alloc_classes": {
+      "engine_written": [
+        "trt-internal-4"
+      ],
+      "read_only": [
+        "trt-internal-0",
+        "trt-internal-1",
+        "trt-internal-2",
+        "trt-internal-3"
+      ]
+    },
+    "cache_class_evidence": [
+      "run_L7_gpu0_1797363090830977994"
+    ],
+    "engine_sha256": "2985f73767ef4d9b1c4d61f15c31a962d14b4e78c657aec2f79d266b975bc636",
+    "full_injection_surface": true,
+    "levels": [
+      {
+        "ber": 1e-07,
+        "bits": 252,
+        "d": 32,
+        "level": "L1",
+        "s": 95,
+        "t": 31
+      },
+      {
+        "ber": 5e-07,
+        "bits": 1262,
+        "d": 158,
+        "level": "L2",
+        "s": 472,
+        "t": 158
+      },
+      {
+        "ber": 1e-06,
+        "bits": 2524,
+        "d": 316,
+        "level": "L3",
+        "s": 947,
+        "t": 315
+      },
+      {
+        "ber": 3e-06,
+        "bits": 7571,
+        "d": 947,
+        "level": "L4",
+        "s": 2839,
+        "t": 946
+      },
+      {
+        "ber": 5e-06,
+        "bits": 12619,
+        "d": 1578,
+        "level": "L5",
+        "s": 4732,
+        "t": 1577
+      },
+      {
+        "ber": 7e-06,
+        "bits": 17667,
+        "d": 2209,
+        "level": "L6",
+        "s": 6625,
+        "t": 2208
+      },
+      {
+        "ber": 1e-05,
+        "bits": 25238,
+        "d": 3155,
+        "level": "L7",
+        "s": 9463,
+        "t": 3155
+      }
+    ],
+    "resident_bytes_nominal": 315475168
+  },
+  "g11_imagenet1k_vit_small_patch16_224": {
+    "bootstrap_json": "/data1/luojx/GPU_M2D/artifacts/g15_scale/bootstrap/vit_small_patch16_224/run_bootstrap_gpu0_1797355388685082756/bootstrap.json",
+    "cache_alloc_classes": {
+      "engine_written": [
+        "trt-internal-4"
+      ],
+      "read_only": [
+        "trt-internal-0",
+        "trt-internal-1",
+        "trt-internal-2",
+        "trt-internal-3"
+      ]
+    },
+    "cache_class_evidence": [
+      "run_L7_gpu0_1797361249019564238",
+      "run_L7_gpu0_1797361525546441812"
+    ],
+    "engine_sha256": "3c7a2213849b0a91820940cce4a7f5b1783ae86ce9f481cd6c278d57364c8001",
+    "full_injection_surface": true,
+    "levels": [
+      {
+        "ber": 1e-07,
+        "bits": 20,
+        "d": 3,
+        "level": "L1",
+        "s": 8,
+        "t": 2
+      },
+      {
+        "ber": 5e-07,
+        "bits": 100,
+        "d": 13,
+        "level": "L2",
+        "s": 38,
+        "t": 12
+      },
+      {
+        "ber": 1e-06,
+        "bits": 201,
+        "d": 25,
+        "level": "L3",
+        "s": 76,
+        "t": 25
+      },
+      {
+        "ber": 3e-06,
+        "bits": 602,
+        "d": 75,
+        "level": "L4",
+        "s": 227,
+        "t": 75
+      },
+      {
+        "ber": 5e-06,
+        "bits": 1004,
+        "d": 126,
+        "level": "L5",
+        "s": 377,
+        "t": 125
+      },
+      {
+        "ber": 7e-06,
+        "bits": 1406,
+        "d": 176,
+        "level": "L6",
+        "s": 526,
+        "t": 176
+      },
+      {
+        "ber": 1e-05,
+        "bits": 2008,
+        "d": 251,
+        "level": "L7",
+        "s": 753,
+        "t": 251
+      }
+    ],
+    "resident_bytes_nominal": 25103056
+  }
+}
