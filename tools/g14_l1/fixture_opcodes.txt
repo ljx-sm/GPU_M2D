@@ -1,0 +1,5 @@
+# Audited from sm_89 fixture.cu built with CUDA 12.4.131.
+# Exact SASS opcode    access bytes    L1 model treatment
+LDG.E.STRONG.SM 4 load
+LDG.E.STRONG.GPU 4 bypass
+STG.E 4 store

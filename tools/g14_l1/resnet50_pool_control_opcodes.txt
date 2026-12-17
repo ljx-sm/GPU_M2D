@@ -1,0 +1,8 @@
+# Diagnostic only. ResNet-50 initial convolution and pooling launches.
+LDG.E 4 load
+LDG.E.64 8 load
+LDG.E.128 16 load
+STG.E.U8 1 store
+STG.E.64 8 store
+LDGSTS.E.BYPASS.LTC128B.128 16 bypass
+LDGSTS.E.LTC128B.128 16 async-read
