@@ -1,0 +1,109 @@
+{
+  "date_beijing": "2026-10-27",
+  "audit_script": "tools/g8_cache/audit_paper_figures.py",
+  "audit_script_sha256": "a8d3d2fb12dc3f29bf2488060c28e513c1de1b232768ccc1bb301f36217cf6b7",
+  "raw_run_audit_path": "artifacts/paper_figure_audit/2026-10-27/runs.json",
+  "raw_run_audit_sha256": "9a744c051d79451ceabb56f238d671bbaca76cf2ef75ed70e2835c194251c2ee",
+  "summary": {
+    "status": "PASS",
+    "main_points": 126,
+    "precision_points": 42,
+    "reused_precision_int8_points": 14,
+    "distinct_runs": 154,
+    "image_rows": 140850000,
+    "image_bytes": 12923905000,
+    "raw_accuracy_recomputed": true,
+    "original_figure_files_unchanged": true,
+    "attribution": {
+      "pooled_q": 0.17313469146116028,
+      "fitted_models": [
+        "EfficientNet-B0",
+        "DeiT-S",
+        "Swin-T",
+        "ViT-B"
+      ],
+      "points_checked": 42,
+      "scope": "Saved per-trial hit observations cross-checked with plot CSV and formal crash counts; raw site/harness logs not rescanned."
+    },
+    "figure_source_sha256": {
+      "vit_base_patch16_224_threeway.pdf": "e9bd1de2d10eb2bfefc034fc51b27c62718a8825b41a19eab6dcf3fd6ff17f84",
+      "efficientnet_b0_threeway.pdf": "6f51a5b323c0b66d9e2ef15cfa55eecbc362624da0d317d65ec4489ec65dc248",
+      "crash_vs_ber_dram_sram.png": "ff5a152392279eede29a22be17749b6a29f3f35f874b1755dec83b1b03c8b8e1",
+      "crash_attribution_dram_sram.png": "d2ecd693b3b94b210d99c39e77921dc1fb36c5a556cb5f765fa80ea08f822e29",
+      "swin_tiny_patch4_window7_224_threeway.png": "2141ca09e6fdd97d6c22dbb47aeb9a26ce0dd390abeb69a53f9d633ab4ca5179",
+      "efficientnet_b0_threeway_points.csv": "e349d412ff26b1892ba85921596baadd0093c4447582b9479f68e1bc61abc70f",
+      "quantization_accuracy_vs_ber_dram_sram.png": "1813c27dcdeff6ca4f335d34d431bec423b5448e73593838e044d027ebc1584c",
+      "crash_attribution_dram_sram.pdf": "cdcf024f3f10a788109cb4eabc18c18b007755e32e3307080f641d7f339717af",
+      "quantization_accuracy_vs_ber_dram_sram.svg": "72857ca026476e8b6c216a0794c0537f29039bb1655ea82488da34513a490eca",
+      "quantization_accuracy_vs_ber_dram_sram_caption.txt": "f8bc354336c150543f602b1e5db43bf46c581d0206a472788b3d86a6c7585477",
+      "resnet50_threeway.png": "1a7e76fe0393dabeb2bb350dfc54fc62b90276bc3a44b40469945f31f46eff55",
+      "mobilenetv3_large_100_threeway.png": "32e540f34b8c438853520eb85fef233bc98760937cc51b4eaa38984c083596fd",
+      "swin_tiny_patch4_window7_224_threeway_points.csv": "f17f67b173a2985a4c0622378ce3b3c1d1a6112d83bad8d8e3daaf798e216eca",
+      "efficientnet_b0_threeway.png": "3d01d5fe52a1fe7f7ed5ba1eafba1e76b62e3772c543d83ae0186f55bff9793c",
+      "mobilenetv3_large_100_threeway.pdf": "df89c61497330554e825cb9033600a6f2cf59c4c505e3488b5e90f5a5263ee59",
+      "deit_small_patch16_224_threeway.pdf": "cb654c48de29a746163c310e4c688022b15608332b64b0da1e5bd9b389b74fa3",
+      "mobilenetv3_large_100_threeway_points.csv": "ab9eb28fe83d7809e9a46f52de6c868b795f3f574428a7bee1fdb57f3251ec21",
+      "resnet50_threeway_points.csv": "58c9bd32f4a974d571d4cfaa133acf7d06d47f2ec2be58b29ae5f4d33c8fd5ba",
+      "crash_vs_ber_dram_sram.pdf": "91782a137b0319b8be0efb1ec09bcebb9723c166d0ee5bc244b5cfed1894cde1",
+      "quantization_accuracy_vs_ber_dram_sram_points.csv": "f2abe09bfa1883136273948e44ea36d3b43958ecd1ca524722aadcdcb906dc1e",
+      "swin_tiny_patch4_window7_224_threeway.pdf": "24a7329b86ec3c4c24d47c0e0c934ba2173de75521232e0bf46c2604b0ceb53b",
+      "deit_small_patch16_224_threeway.png": "5a9fde3f56c69384e429b360728e2924142db88ecd920ad5b6d389390aa8e7df",
+      "crash_attribution_dram_sram_points.csv": "c1d28590971f1aaca5a1e573e085adfec8196b5221e54d360fc19dbac00e2d8a",
+      "quantization_accuracy_vs_ber_dram_sram.pdf": "dfa9f59e979cedcef14f452119fad3adf01d25a79d1f916c9ad233b0cd2e2358",
+      "quantization_accuracy_vs_ber_dram_sram_audit.json": "eb761ccaa76a153da0e9e9478b9e69d71465e3ff0914d345dff546e80799f479",
+      "vit_base_patch16_224_threeway_points.csv": "c4386509961c916ecb8372bcaf9b67081c0c8648b6e38133b04eeb9b6acd13a6",
+      "due_vs_ber_dram_sram.pdf": "9aadefb436529818f0b33b7629d4c9f8e4fd65535e525ad03a1f8d9ac3fd571e",
+      "vit_base_patch16_224_threeway.png": "bd385ad9ef9cc21c6c4bc859665ca2067217a424a8783b108d6aa1e2de18e3a0",
+      "due_vs_ber_dram_sram.png": "52b916a69705cbc20349f6f2998944ed6ec95c8e720de50857d49aee46d2036b",
+      "due_vs_ber_dram_sram_points.csv": "3e35edd253c9549ca7a2f53ef09a934f8b25c61b1132020f661b30e5a717ebfb",
+      "resnet50_threeway.pdf": "4d713accdb0f1f5a8488c6497462fc6861cd5ffc529903afd14d8a6dcf568207",
+      "deit_small_patch16_224_threeway_points.csv": "6a3542059c9a33bb4ec88f3083b08b2563b0e84f2f7b2e305e9ab21604d27daa",
+      "crash_vs_ber_dram_sram_points.csv": "721fdfc21e3966fc28ed65b4f45d7e7863d195594e545961c17586fba810e193"
+    }
+  },
+  "derived_comparisons": {
+    "main_totals": {
+      "normal_trials": 10794,
+      "due_trials": 491,
+      "crash_trials": 1315,
+      "image_rows": 112850000
+    },
+    "adjacent_rises": [
+      {
+        "model": "ResNet-50",
+        "mode": "dram_only",
+        "from_ber": 5e-06,
+        "to_ber": 7e-06,
+        "gain_pp": 0.5136244897959159,
+        "z": 0.16183769373516385
+      },
+      {
+        "model": "Swin-T",
+        "mode": "dram_only",
+        "from_ber": 3e-06,
+        "to_ber": 5e-06,
+        "gain_pp": 0.6220230263157873,
+        "z": 0.2060044966051363
+      },
+      {
+        "model": "ViT-B",
+        "mode": "dram_only",
+        "from_ber": 1e-07,
+        "to_ber": 5e-07,
+        "gain_pp": 0.9173999999999864,
+        "z": 0.8234338336940449
+      },
+      {
+        "model": "ViT-B",
+        "mode": "dram_only",
+        "from_ber": 7e-06,
+        "to_ber": 1e-05,
+        "gain_pp": 0.8640597938144055,
+        "z": 0.3172549212339198
+      }
+    ],
+    "steps_compared": 108,
+    "max_rise_z": 0.8234338336940449
+  },
+  "audit_script_snapshot": "artifacts/paper_figure_audit/2026-10-27/audit_paper_figures_at_audit.py"
+}

@@ -21,6 +21,11 @@ artifacts/g8/rho10/analysis/crash_attribution.json (--reuse replots).
       tools/g8_cache/plot_crash_attribution.py [--reuse]
 Writes artifacts/g8/rho10/fig/crash_attribution_dram_sram.{png,pdf} +
 _points.csv.
+
+Use --reuse --split to export the two panels separately, without (a)/(b),
+at the exact PNG canvas size of crash_vs_ber_dram_sram.png. This writes
+crash_attribution_{block_size,hits}_dram_sram.{png,pdf} and a separate
+crash_attribution_dram_sram_split_points.csv, preserving the combined files.
 """
 
 from __future__ import annotations
@@ -31,6 +36,7 @@ import csv
 import json
 import os
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -151,6 +157,12 @@ def main() -> int:
                         help=f"replot from {CACHE.relative_to(PROJECT)}")
     parser.add_argument("--outdir", type=Path,
                         default=PROJECT / "artifacts/g8/rho10/fig")
+    parser.add_argument("--split", action="store_true",
+                        help="export two standalone panels without (a)/(b)")
+    parser.add_argument("--size-reference", type=Path,
+                        default=PROJECT / "artifacts/g8/rho10/fig/"
+                        "crash_vs_ber_dram_sram.png",
+                        help="PNG whose pixel dimensions the split panels match")
     args = parser.parse_args()
     data = json.loads(CACHE.read_text()) if args.reuse and CACHE.exists() \
         else compute()
@@ -174,8 +186,22 @@ def main() -> int:
     import matplotlib.pyplot as plt
 
     style = {label: (color, marker, ls) for label, color, marker, ls in STYLE}
-    fig, (ax_a, ax_b) = plt.subplots(
-        1, 2, figsize=(9.6, 3.8), gridspec_kw={"width_ratios": [1, 1.55]})
+    if args.split:
+        with args.size_reference.open("rb") as source:
+            header = source.read(24)
+        if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
+            raise SystemExit(f"{args.size_reference}: expected a PNG reference")
+        width, height = struct.unpack(">II", header[16:24])
+        canvas_inches = (width / 300, height / 300)
+        fig_a, ax_a = plt.subplots(figsize=canvas_inches)
+        fig_b, ax_b = plt.subplots(figsize=canvas_inches)
+        figures = [(fig_a, "crash_attribution_block_size_dram_sram"),
+                   (fig_b, "crash_attribution_hits_dram_sram")]
+    else:
+        fig, (ax_a, ax_b) = plt.subplots(
+            1, 2, figsize=(9.6, 3.8),
+            gridspec_kw={"width_ratios": [1, 1.55]})
+        figures = [(fig, "crash_attribution_dram_sram")]
     for ax in (ax_a, ax_b):
         ax.set_facecolor("white")
         for side in ("top", "right"):
@@ -184,7 +210,8 @@ def main() -> int:
             ax.spines[side].set_color(AXIS)
             ax.spines[side].set_linewidth(0.9)
         ax.tick_params(colors=INK_MUTED, labelsize=9, length=3.5)
-    fig.patch.set_facecolor("white")
+    for fig, _ in figures:
+        fig.patch.set_facecolor("white")
 
     # (a) control-block size
     labels = [label for label, *_ in STYLE]
@@ -205,7 +232,8 @@ def main() -> int:
                          rotation_mode="anchor")
     ax_a.set_ylabel("Control-block size (bytes)", fontsize=10.5, color=INK)
     ax_a.grid(axis="y", color=GRID, linewidth=0.8, zorder=0)
-    ax_a.set_title("(a)", fontsize=10.5, color=INK, loc="left")
+    if not args.split:
+        ax_a.set_title("(a)", fontsize=10.5, color=INK, loc="left")
 
     # (b) crash probability vs hits on the block
     xs_all = []
@@ -234,16 +262,22 @@ def main() -> int:
     ax_b.set_xlabel("Mean hits on the control block per trial ($k$)",
                     fontsize=10.5, color=INK)
     ax_b.set_ylabel("Crash probability (%)", fontsize=10.5, color=INK)
-    ax_b.set_title("(b)", fontsize=10.5, color=INK, loc="left")
+    if not args.split:
+        ax_b.set_title("(b)", fontsize=10.5, color=INK, loc="left")
     ax_b.legend(frameon=False, fontsize=8.4, loc="upper left",
                 labelcolor="#52514e", handletextpad=0.4, borderaxespad=0.4)
 
-    fig.tight_layout()
     args.outdir.mkdir(parents=True, exist_ok=True)
-    stem = args.outdir / "crash_attribution_dram_sram"
-    for ext in ("png", "pdf"):
-        fig.savefig(f"{stem}.{ext}", dpi=300, facecolor="white",
-                    bbox_inches="tight")
+    for fig, name in figures:
+        fig.tight_layout()
+        stem = args.outdir / name
+        for ext in ("png", "pdf"):
+            fig.savefig(f"{stem}.{ext}", dpi=300, facecolor="white",
+                        bbox_inches=None if args.split else "tight")
+        plt.close(fig)
+        print(f"wrote {stem}.png / .pdf")
+    stem = args.outdir / ("crash_attribution_dram_sram_split" if args.split
+                          else "crash_attribution_dram_sram")
     with open(f"{stem}_points.csv", "w", encoding="utf-8", newline="") as sink:
         writer = csv.writer(sink)
         writer.writerow(["model", "control_block", "block_bytes", "excluded",
@@ -259,7 +293,7 @@ def main() -> int:
                                  r["crashes_with_hit"],
                                  f"{100 * r['crashes'] / r['trials']:.1f}",
                                  f"{q:.4f}"])
-    print(f"wrote {stem}.png / .pdf / _points.csv")
+    print(f"wrote {stem}_points.csv")
     return 0
 
 
