@@ -1,244 +1,400 @@
-# GPU_M2D
+<a id="top"></a>
 
-Current work (2026-12-16): G15 extends the Figure 9 model-scale comparison to
-six more INT8 models. EfficientNet-B4, ViT-S and ViT-L are complete and the
-campaign continues on GPU 0; see [tools/g15_scale/README.md](tools/g15_scale/README.md).
+<div align="center">
 
-GPU-side memory-aware fault injection for DNN inference. The project extends
-REMU's dual-addressing method from CPU/LPDDR memory to discrete NVIDIA GPU
-device memory and RTX 4090 GDDR6X:
+<img src="assets/readme/banner.png" alt="M2D: Memory-to-DNN fault injection, end-to-end reliability assessment for CPU-GPU systems" width="100%">
 
-```text
-Tensor / allocation byte / bit <-> GPU VA <-> GPU PA <-> GDDR6X bank / row
+<br>
+
+<img src="assets/readme/badges.png" alt="Platform: CPU + GPU · Fault: bit flip · Analysis: cross-layer · Models: DNN" width="74%">
+
+<br><br>
+
+[![Paper](https://img.shields.io/badge/Paper-under%20double--blind%20review-B31B1B?style=flat-square)](#citation)
+[![GPU](https://img.shields.io/badge/GPU-RTX%204090%20%C2%B7%20Ada%20AD102-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4090/)
+[![CUDA](https://img.shields.io/badge/CUDA-12.4-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-toolkit)
+[![TensorRT](https://img.shields.io/badge/TensorRT-8.6.1-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/tensorrt)
+[![eBPF](https://img.shields.io/badge/eBPF-BCC-F6A800?style=flat-square&logo=linux&logoColor=white)](https://github.com/iovisor/bcc)
+[![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white)](#quick-start)
+[![Python](https://img.shields.io/badge/Python-3.10-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![Models](https://img.shields.io/badge/Models-timm%20%C2%B7%20PyTorch-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](https://github.com/huggingface/pytorch-image-models)
+
+**Memory-to-DNN Fault Emulation across Main Memory and Cache for In-Orbit DNN Inference on COTS GPUs**
+
+[Overview](#overview) · [Architecture](#architecture) · [Installation](#installation) · [Quick Start](#quick-start) · [Experiments](#experiments)
+
+</div>
+
+---
+
+## ✨ Highlights
+
+- 🔗 **Physical fault → live tensor byte on a black-box GPU.** M2D maps a GDDR6X cell (bank, row) to a GPU physical address, a virtual address and finally the TensorRT allocation byte and bit it holds, in both directions.
+- 🧊 **Residency-aware L2 faults.** A cache bit is corrupted only while its line is measured resident during inference, with lifetimes that follow the data (read-only weights vs. engine-written activations).
+- 🛰️ **Joint CPU → GPU campaigns.** Host DRAM and L1D faults during TensorRT engine loading feed directly into GPU GDDR + L2 fault campaigns.
+- 📊 **Measured at scale.** 16 ImageNet-1K INT8 models from 5.5 M to 304 M parameters, plus a RESISC45 remote-sensing workload. Each point is 100 trials × 10,000 images at one BER level, with Top-1, SDC, DUE and crash rates.
+- 🛡️ **Design-space studies.** Ideal ECC, SRAM/DRAM upset-rate ratio ρ, INT4/INT8/INT16 quantization, model scale, and a quantitative scoping of GPU L1 and shared memory.
+
+<details>
+<summary><b>📑 Table of contents</b></summary>
+
+- [01. Overview](#overview)
+- [02. Framework Architecture](#architecture)
+- [03. Key Features](#features)
+- [04. Supported Injection Surfaces](#surfaces)
+- [05. Models, Datasets & Toolchain](#workloads)
+- [06. Quick Start](#quick-start)
+- [07. Reproduce Paper Results](#experiments)
+- [08. Documentation](#documentation)
+- [Repository layout](#layout) · [Citation](#citation) · [Acknowledgements](#acknowledgements)
+
+</details>
+
+<a id="overview"></a>
+
+## 01. Overview
+
+**M2D is a memory-aware fault injection framework for end-to-end DNN reliability assessment across CPU and GPU memory subsystems.**
+
+In-orbit computing increasingly relies on commercial-off-the-shelf (COTS) GPUs for DNN inference. In orbit, energetic protons and heavy ions strike the GDDR main memory and the on-chip SRAM caches that hold model weights, activations and runtime state. A single-event upset (SEU) flips one bit; a multiple-cell upset (MCU) flips several physically adjacent cells.
+
+Existing methods leave a gap. Irradiation tests capture true upset behaviour but report device-level cross sections, not where an error landed. Software fault injectors are cheap but choose bits by logical role rather than physical location, so they miss MCU geometry and cache lifetimes.
+
+M2D closes this gap. It traces a radiation-induced fault from the physical memory cell where it occurs to the exact live inference byte it corrupts, and then to the outcome the DNN produces:
+
+| | |
+| --- | --- |
+| **Platform** | NVIDIA GeForce RTX 4090 (Ada AD102, 24 GB GDDR6X, 72 MiB L2) with an x86-64 host |
+| **Memory surfaces** | Host DRAM and L1D (CPU), GDDR6X and L2 (GPU), and the joint CPU → GPU path |
+| **Fault models** | GDDR: 60 % single-bit, 40 % 2–3-bit MCUs with same-row / same-bank geometry. L2: residency-weighted single-bit upsets. Host: REMU event models |
+| **Workloads** | INT8 TensorRT engines of 16 ImageNet-1K CNNs and Transformers (ResNet, MobileNetV3, EfficientNet, DeiT, ViT, Swin), plus ResNet-50 on NWPU-RESISC45 |
+| **Outcomes** | Benign, SDC (top-1 or numeric change), DUE (invalid output) and process-fatal crash, all counted per trial against a golden clean pass |
+| **Protocol** | 7 BER levels (DRAM 1e-7 … 1e-5, L2 = ρ × DRAM, ρ = 10) × 100 trials × 10,000 images per model, fixed seeds, fail-closed verification |
+
+<div align="right"><a href="#top">⬆ back to top</a></div>
+
+<a id="architecture"></a>
+
+## 02. Framework Architecture
+
+<p align="center">
+  <img src="assets/readme/architecture.png" alt="M2D framework architecture" width="92%">
+</p>
+
+Radiation-induced upsets are sampled per memory system. A memory-to-DNN mapping layer resolves each one to a physical location, its address and the live data it corrupts. Inference then runs, and the outcome is classified. On the GPU side, the chain is resolved end to end:
+
+```mermaid
+flowchart LR
+    F["Radiation event<br/>SEU / MCU at a BER level"] --> C["GDDR6X cell<br/>bank · row · byte · bit"]
+    C -->|timing-derived mapping table| P["GPU physical address"]
+    P -->|read-only eBPF observer| V["GPU virtual address"]
+    V -->|TensorRT allocation registry| T["Allocation byte / bit<br/>weights · activations · I/O · control state"]
+    T -->|verified CUDA XOR| I["Live INT8 inference<br/>10,000 images per trial"]
+    L["L2 residency map<br/>measured per process"] -.->|resident lines only| T
+    H["Host DRAM / L1D faults<br/>during engine loading"] -.->|corrupted engine| I
+    I --> O["Outcome<br/>Benign · SDC · DUE · Crash"]
 ```
 
-Workloads: ResNet-50 INT8 on RESISC45 (the G5 campaign) and ImageNet-1K INT8
-TensorRT models (the six G7-v2 models and the G11/G15 scale extensions). GDDR
-faults are materialized as device-memory bit flips. G8 adds a residency-aware
-L2 data-fault model, G9 compares integer precisions, G10 adds Host
-engine-loading DRAM/L1D faults before the GPU protocol, G12 evaluates ideal ECC
-and G13 the SRAM/DRAM rate ratio rho. GPU L1 and shared memory were analysed in
-G14 and scoped out as second-order surfaces; DQ-level placement is unsupported.
+| Stage | What it does | Code |
+| --- | --- | --- |
+| **Fault source** | BER ladder, SRAM/DRAM ratio ρ, SEU/MCU composition, frozen per-trial fault budgets | [`tools/g5_faultinj/fault_model.py`](tools/g5_faultinj/fault_model.py), [fault model](docs/G5_FAULT_MODEL.md), [ρ derivation](docs/G8_T3_SRAM_BER_DERIVATION.md) |
+| **Physical location** | GDDR6X PA → bank/row from a timing side channel: an empirical mapping table over 11,264 × 2 MiB pages | [`tools/g3_probe`](tools/g3_probe/README.md) |
+| **Address mapping** | GPU VA ↔ framebuffer PA, recorded by a read-only eBPF observer on the unmodified NVIDIA driver | [`tools/g2_observer`](tools/g2_observer/README.md) |
+| **Data mapping** | Lifetime-aware registry of TensorRT allocations and bindings, addressable by byte and bit | [`apps/`](apps/resnet50_int8_g1_5.cpp), [`src/`](src/), [`include/gpu_m2d/`](include/gpu_m2d/) |
+| **Cache residency** | Latency probe that measures which lines of each allocation are L2-resident at every image boundary | [`src/injector/l2_probe.cu`](src/injector/l2_probe.cu), [`tools/g8_cache`](tools/g8_cache/README.md) |
+| **Host faults** | REMU-based host DRAM (real PFNs, HugeTLB, LPDDR4 address model) and L1D faults during engine deserialization | [`tools/g10_host_gpu`](tools/g10_host_gpu/README.md), [`third_party/radiation-error-emulator`](third_party/) |
+| **Campaign engine** | Sampling, idle-GPU gating, flip / verify / restore, restart protocol for process-fatal crashes, independent re-verification | [`tools/g5_faultinj/run_g5_campaign.py`](tools/g5_faultinj/README.md) |
 
-## Status (2026-12-16)
+<div align="right"><a href="#top">⬆ back to top</a></div>
 
-| Phase | Scope | Status | Details |
-| --- | --- | --- | --- |
-| G1 / G1.5 | Tensor bit ↔ GPU VA, CUDA XOR injector, TensorRT integration | PASS 2026-09-14, 3 GPUs | [G1](docs/G1_VALIDATION.md), [G1.5](docs/G1_5_VALIDATION.md) |
-| G2 | GPU VA → framebuffer PA (read-only eBPF observer) | PASS 2026-09-15, 3 GPUs | [G2](docs/G2_VALIDATION.md) |
-| G3 | PA → GDDR6X bank/row (timing channel → empirical mapping table v4) | closed 2026-09-17, 3 GPUs | [G3 probe](tools/g3_probe/README.md) |
-| G4 | Dual-addressing snapshot + live gated XOR through the chain | PASS 2026-09-20, 3 GPUs | [G4](docs/G4_VALIDATION.md) |
-| G5 | Fault-injection campaign, ResNet-50/RESISC45, 9 BER levels | complete 2026-09-22, 19 campaigns VERIFIED | [fault model](docs/G5_FAULT_MODEL.md) |
-| G6 | Attribution analysis of the G5 campaign | complete 2026-09-22 | [G6](docs/G6_ANALYSIS.md) |
-| G7-v2 | Six ImageNet-1K INT8 models, 7 BER levels each | complete 2026-09-29 | [results](docs/G7V2_RESULTS.md), [prep](tools/g7_prep/README.md) |
-| G8 | Residency-aware L2 cache faults, six models x 7 levels x 3 modes (rho 1, 10) | complete 2026-10-18 | [plan](docs/G8_CACHE_FAULT_PLAN.md), [rho 10 results](docs/G8_T4_RHO10_RESULTS.md) |
-| G9 | Integer precision INT4 / INT8 / INT16 | complete 2026-10-25 | [comparison](docs/G9_QUANTIZATION_COMPARISON.md) |
-| G10 | Host engine-loading DRAM/L1D faults + GPU DRAM/L2, six models | 4,199 of 4,200 trials resolved (1 protocol-missing) | [protocol](docs/G10_HOST_GPU_JOINT_PROTOCOL.md) |
-| G11 | Model scale: ResNet-101/152, DeiT-T/B, DRAM + L2 | complete 2026-11-13, 28 levels VERIFIED | [protocol](docs/G11_MODEL_SCALE_PROTOCOL_2026-11-12.md) |
-| G12 | Ideal ECC (single-bit-upset correction) for GDDR and L2 | complete 2026-11-14 | [protocol](docs/G12_IDEAL_ECC_PROTOCOL_2026-11-13.md) |
-| G13 | SRAM/DRAM rate-ratio sensitivity (rho 1 vs 100) | complete 2026-11-16 | [protocol](docs/G13_RHO_SENSITIVITY_PROTOCOL_2026-11-14.md) |
-| G14 | GPU L1 + shared-memory exposure (NVBit replay) | complete 2026-12-08; at most 5.8 % of L2 source bits, scoped out | [analysis](docs/M2D_GPU_L1_SHARED_EXPLAINED_ZH.md) |
-| G15 | Model scale: EfficientNet-B4, ViT-S/L, Swin-B/L, MobileNetV3-L-1.5d | in progress; B4, ViT-S, ViT-L complete | [README](tools/g15_scale/README.md) |
+<a id="features"></a>
 
-The research plan with the full dated status log is
-[GPU_SIDE_REMU_RESEARCH_PLAN.md](GPU_SIDE_REMU_RESEARCH_PLAN.md).
+## 03. Key Features
 
-## G1 scope
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/readme/icons/cpu.png" width="40" alt=""><br>
+<b>CPU-side Injection</b><br><sub>Main Memory &amp; Cache</sub><br><br>
+Host DRAM upsets follow real physical frame numbers, HugeTLB backing and a domain-aware LPDDR4 logical-address model. L1D upsets follow measured cache geometry, residency and per-read XOR propagation. Both are applied while a TensorRT engine is being deserialized.
+</td>
+<td width="50%" valign="top">
+<img src="assets/readme/icons/gpu.png" width="40" alt=""><br>
+<b>GPU-side Injection</b><br><sub>GDDR &amp; L2 Cache</sub><br><br>
+GDDR6X faults are chosen as physical cells, with SEUs and multi-cell upsets in the same row or bank, and stay for the whole trial. L2 faults are placed in proportion to measured residency. They last until eviction for read-only data, or at most one image for engine-written data.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="assets/readme/icons/mapping.png" width="40" alt=""><br>
+<b>Cross-Layer Mapping</b><br><sub>Memory-to-DNN</sub><br><br>
+A bidirectional chain links GDDR cells, physical and virtual addresses, and TensorRT allocations, down to the byte and bit. Every outcome can be attributed to the allocation it hit. For example, crashes concentrate in TensorRT execution-context control pools.
+</td>
+<td width="50%" valign="top">
+<img src="assets/readme/icons/quantization.png" width="40" alt=""><br>
+<b>Quantization Analysis</b><br><sub>Numerical Format Sensitivity</sub><br><br>
+INT8 engines use explicit Q/DQ (per-channel weights, quantized classifier head). INT4 / INT16 packed-weight engines and FP32 / FP16 builds run the same protocol, exposing how bit width and stored FP32 scales shape fault tolerance.
+</td>
+</tr>
+</table>
 
-Phase G1 is a strictly scoped foundation:
+Under the hood:
 
-```text
-Tensor / Element / Bit <-> GPU Virtual Address -> CUDA XOR bit flip
-Allocation ID / Byte Offset / Bit <-> Active GPU Virtual Address
-```
+- ✅ **Fail-closed by construction.** Every flip is verified on the device and restored, every clean pass must reproduce the golden predictions bit for bit, and any unmapped address or lost observer event stops the run instead of guessing.
+- ♻️ **Restart protocol.** A trial that kills the process with a recognized CUDA fault is recorded as process-fatal, and fresh gated segments finish the remaining trials.
+- 🎲 **Reproducible.** Fault budgets, BER ladders, seeds and evaluation splits are frozen per workload, and each campaign process re-measures its own address map and L2 residency.
+- 🛡️ **Protection and sensitivity built in.** Ideal single-bit-upset correction (ECC), ρ sweeps, L2-only / DRAM-only / joint modes, and a measured scoping of GPU L1 and shared memory.
 
-G1 does **not** claim that a CUDA device pointer is a GPU physical address or
-that a software bit flip models cache propagation from a physical GDDR cell.
+<div align="right"><a href="#top">⬆ back to top</a></div>
 
-## Build and test G1
+<a id="surfaces"></a>
 
-Requirements: CMake 3.22+, a C++17 compiler, CUDA Toolkit, and an NVIDIA GPU.
-The default CUDA architecture is Ada SM 8.9 and can be overridden through
-`CMAKE_CUDA_ARCHITECTURES`.
+## 04. Supported Injection Surfaces
+
+| Surface | | Fault model | Location and lifetime | Implementation |
+| --- | :---: | --- | --- | --- |
+| **CPU main memory** (host DRAM) | <img src="assets/readme/icons/check.png" width="20" alt="supported"> | REMU DRAM event mix (90 / 9 / 1 %) at BER<sub>D</sub> | Real PFNs and an LPDDR4 logical-address model, during engine loading | [`tools/g10_host_gpu`](tools/g10_host_gpu/README.md) |
+| **CPU cache** (L1D) | <img src="assets/readme/icons/check.png" width="20" alt="supported"> | REMU SRAM events (77 / 18 / 5 %) at BER<sub>S</sub> | Cache geometry and residency, XOR propagated on each read | [`tools/g10_host_gpu`](tools/g10_host_gpu/README.md) |
+| **GPU GDDR6X memory** | <img src="assets/readme/icons/check.png" width="20" alt="supported"> | 60 % SEU, 40 % 2–3-bit MCU (same row / same bank) | VA → PA → bank / row, held for the whole trial | [`tools/g5_faultinj`](tools/g5_faultinj/README.md), [`g2_observer`](tools/g2_observer/README.md), [`g3_probe`](tools/g3_probe/README.md) |
+| **GPU L2 cache** | <img src="assets/readme/icons/check.png" width="20" alt="supported"> | SBU at BER<sub>L2</sub> = ρ × BER<sub>DRAM</sub> | Measured residency map. Read-only data until eviction, engine-written data for at most one image | [`tools/g8_cache`](tools/g8_cache/README.md) |
+| **Joint CPU → GPU** | <img src="assets/readme/icons/check.png" width="20" alt="supported"> | Host faults, then GPU GDDR + L2 faults | 4,200 paired trials across six models | [`scripts/run_g10_joint.sh`](scripts/run_g10_joint.sh) |
+
+> [!NOTE]
+> **Analysed and scoped out.** GPU L1 data cache and shared memory together receive at most **5.8 %** of the L2 source-bit budget (≤ 9.1 % under a measurement-gap upper bound), and their faults live only within one kernel. They are therefore treated as second-order ([analysis, 中文](docs/M2D_GPU_L1_SHARED_EXPLAINED_ZH.md)). Register-file and DQ-level placement are not modelled.
+
+<div align="right"><a href="#top">⬆ back to top</a></div>
+
+<a id="workloads"></a>
+
+## 05. Models, Datasets & Toolchain
+
+<details open>
+<summary><b>🧠 Models</b>: INT8 TensorRT engines from <a href="https://github.com/huggingface/pytorch-image-models">timm</a> checkpoints</summary>
+
+| Family | Checkpoints | Used in |
+| --- | --- | --- |
+| **ResNet** | [resnet50.a1_in1k](https://huggingface.co/timm/resnet50.a1_in1k) · [resnet101.a1_in1k](https://huggingface.co/timm/resnet101.a1_in1k) · [resnet152.a1_in1k](https://huggingface.co/timm/resnet152.a1_in1k) | main study, scale, ECC, ρ, quantization |
+| **MobileNetV3** | [mobilenetv3_large_100.ra_in1k](https://huggingface.co/timm/mobilenetv3_large_100.ra_in1k) · [mobilenetv3_large_150d.ra4_e3600_r256_in1k](https://huggingface.co/timm/mobilenetv3_large_150d.ra4_e3600_r256_in1k) | main study, scale |
+| **EfficientNet** | [efficientnet_b0.ra_in1k](https://huggingface.co/timm/efficientnet_b0.ra_in1k) · [efficientnet_b4.ra2_in1k](https://huggingface.co/timm/efficientnet_b4.ra2_in1k) | main study, scale |
+| **DeiT** | [deit_tiny_patch16_224.fb_in1k](https://huggingface.co/timm/deit_tiny_patch16_224.fb_in1k) · [deit_small_patch16_224.fb_in1k](https://huggingface.co/timm/deit_small_patch16_224.fb_in1k) · [deit_base_patch16_224.fb_in1k](https://huggingface.co/timm/deit_base_patch16_224.fb_in1k) | main study, scale, ECC, ρ |
+| **ViT** | [vit_small_patch16_224.augreg_in1k](https://huggingface.co/timm/vit_small_patch16_224.augreg_in1k) · [vit_base_patch16_224.augreg_in1k](https://huggingface.co/timm/vit_base_patch16_224.augreg_in1k) · [vit_large_patch16_224.augreg_in21k_ft_in1k](https://huggingface.co/timm/vit_large_patch16_224.augreg_in21k_ft_in1k) | main study, scale, ECC, ρ, quantization |
+| **Swin** | [swin_tiny_patch4_window7_224.ms_in1k](https://huggingface.co/timm/swin_tiny_patch4_window7_224.ms_in1k) · [swin_base_patch4_window7_224.ms_in1k](https://huggingface.co/timm/swin_base_patch4_window7_224.ms_in1k) · [swin_large_patch4_window7_224.ms_in22k_ft_in1k](https://huggingface.co/timm/swin_large_patch4_window7_224.ms_in22k_ft_in1k) | main study, scale |
+
+All engines are built offline from pinned checkpoints:
+- **Pipeline:** ONNX export, then [NVIDIA ModelOpt](https://github.com/NVIDIA/TensorRT-Model-Optimizer) explicit Q/DQ with entropy calibration and per-channel weights, then TensorRT 8.6.1.
+- **Inference:** batch 1, 224 × 224, with each checkpoint's own interpolation, crop fraction and normalization.
+- **Clean accuracy:** every engine's FP32 and INT8 Top-1 is recorded before injection ([preparation](tools/g7_prep/README.md), [scale extension](tools/g15_scale/README.md)).
+
+</details>
+
+<details open>
+<summary><b>🗂️ Datasets</b></summary>
+
+| Dataset | Use | Split |
+| --- | --- | --- |
+| [ImageNet-1K](https://www.image-net.org/) (ILSVRC2012 val) | All ImageNet campaigns | 10,000-image evaluation split (10 per class) and a disjoint 1,000-image calibration split (1 per class), with SHA-256-pinned manifests ([builder](tools/g7_prep/build_imagenet_splits.py)) |
+| [NWPU-RESISC45](https://www.tensorflow.org/datasets/catalog/resisc45) | Remote-sensing ResNet-50 campaign | Fixed labeled evaluation set ([G1.5 validation](docs/G1_5_VALIDATION.md)) |
+
+</details>
+
+<details open>
+<summary><b>🧰 Toolchain</b></summary>
+
+| Layer | Components |
+| --- | --- |
+| Hardware | 3 × NVIDIA GeForce RTX 4090 (driver 580.95.05), x86-64 host, Ubuntu 22.04 / Linux 6.8 |
+| GPU software | [CUDA 12.4](https://developer.nvidia.com/cuda-toolkit) · [TensorRT 8.6.1](https://developer.nvidia.com/tensorrt) · [NVIDIA ModelOpt](https://github.com/NVIDIA/TensorRT-Model-Optimizer) |
+| Model stack | [PyTorch](https://pytorch.org/) · [timm](https://github.com/huggingface/pytorch-image-models) · [ONNX](https://onnx.ai/) · [OpenCV](https://opencv.org/) |
+| Tracing and instrumentation | [BCC / eBPF](https://github.com/iovisor/bcc) (VA → PA observer) · [NVBit](https://github.com/NVlabs/NVBit) (L1 / shared-memory replay) |
+| CPU-side fault emulation | REMU radiation error emulator ([`third_party/`](third_party/), git submodule) |
+| Build | CMake ≥ 3.22 · C++17 · Python 3.10 |
+
+</details>
+
+<div align="right"><a href="#top">⬆ back to top</a></div>
+
+<a id="quick-start"></a>
+
+## 06. Quick Start
+
+<a id="installation"></a>
+
+### <img src="assets/readme/icons/setup.png" width="26" alt=""> Step 1: Environment Setup
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+git clone --recurse-submodules <repository-url> GPU_M2D && cd GPU_M2D
+scripts/collect_environment.sh                    # record driver / CUDA / TensorRT / GPU state
+
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release    # runner, CUDA injector, residency map
 cmake --build build -j
 ctest --test-dir build --output-on-failure
+
+make -C tools/g2_observer all check               # eBPF observer harnesses and contract check
+scripts/run_g1_validation.sh                      # tensor bit ↔ VA ↔ CUDA XOR on every visible GPU
 ```
 
-To run the CUDA validation on every visible GPU:
+> [!IMPORTANT]
+> Attaching the eBPF probes needs root. Campaigns therefore start through `sudo scripts/run_g2_observer_probe.sh`, and the CUDA child process drops back to the invoking user. The observer is pinned to a driver/kernel contract. After a kernel update, re-derive it with [`tools/g14_l1/derive_g2_contract.py`](tools/g14_l1/derive_g2_contract.py) and pass it with `--contract`. Full environment notes are in [docs/G1_ENVIRONMENT.md](docs/G1_ENVIRONMENT.md).
+
+### <img src="assets/readme/icons/config.png" width="26" alt=""> Step 2: Fault Configuration
+
+Each workload freezes its injection surface R (measured by a bootstrap run) and its per-level fault budget B = round(BER × R). The standard ladder:
+
+| Level | L1 | L2 | L3 | L4 | L5 | L6 | L7 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| GPU GDDR BER | 1e-7 | 5e-7 | 1e-6 | 3e-6 | 5e-6 | 7e-6 | 1e-5 |
+| GPU L2 BER (ρ = 10) | 1e-6 | 5e-6 | 1e-5 | 3e-5 | 5e-5 | 7e-5 | 1e-4 |
+| Host DRAM BER (joint runs) | 1e-8 | 5e-8 | 1e-7 | 3e-7 | 5e-7 | 7e-7 | 1e-6 |
 
 ```bash
-scripts/run_g1_validation.sh
+python3 tools/g5_faultinj/fault_model.py --self-test       # fault model, frozen level tables
+python3 tools/g5_faultinj/run_g5_campaign.py --self-test   # sampler, restart protocol, verifiers
 ```
 
-The REMU reference implementation is pinned as a Git submodule under
-`third_party/radiation-error-emulator`. Clone this repository with:
+Campaign switches: `--level L1…L7`, `--trials`, `--seed`, `--cache-faults --cache-rho 10` (GDDR + L2), `--no-dram-faults` (L2 only), `--ecc-sbu-correct` (ideal ECC) and `--require-idle-gpu`.
+
+### <img src="assets/readme/icons/run.png" width="26" alt=""> Step 3: Run Fault Injection
 
 ```bash
-git clone --recurse-submodules https://github.com/ljx-sm/GPU_M2D.git
+# One BER level of the RESISC45 ResNet-50 campaign (100 trials, GDDR faults)
+sudo scripts/run_g2_observer_probe.sh --api g5campaign --device 0 --level L3
+
+# A full seven-level sweep of one ImageNet model, GDDR + L2 at rho = 10
+scripts/run_g8_t4.sh resnet50 --mode dram_sram --rho 10
 ```
 
-See [docs/G1_VALIDATION.md](docs/G1_VALIDATION.md) for the G1 results.
+Each trial holds its faults on the device through a full 10,000-image pass, classifies every image against the clean reference, restores and re-verifies every flipped byte, and checks that a final sanity inference reproduces the clean output.
 
-## Audit the G2 public address interfaces
-
-```bash
-scripts/run_g2_capability_probe.sh
-```
-
-This records CUDA VMM, GPUDirect RDMA, DMA-BUF, allocation range, and buffer-ID
-capabilities without treating an opaque handle or CUDA pointer as a physical
-address. See [docs/G2_PLATFORM_AUDIT.md](docs/G2_PLATFORM_AUDIT.md).
-
-## Map GPU VA to local framebuffer PA with the G2 observer
-
-The G2 primary route is a read-only eBPF observer over the unmodified NVIDIA
-modules; it records the PTE payload RM hands to UVM at CUDA allocation map
-time and decodes it under a version-pinned AD102 GMMU v2 contract:
+### <img src="assets/readme/icons/analyze.png" width="26" alt=""> Step 4: Analyze Results
 
 ```bash
-make -C tools/g2_observer all check
-scripts/run_g1_5_validation.sh                       # prebuild the TensorRT runner
-
-sudo scripts/run_g2_observer_probe.sh --api device   # cudaMalloc scratch
-sudo scripts/run_g2_observer_probe.sh --api vmm      # CUDA VMM scratch
-sudo scripts/run_g2_observer_probe.sh --api alias    # VMM alias double-mapping
-sudo scripts/run_g2_observer_probe.sh --api tensorrt # full G1.5 workload map
-```
-
-Root is needed only to attach the read-only probes; the CUDA child runs as
-the invoking user and no other GPU process is touched. The tensorrt mode
-maps every active G1.5 allocation page-by-page and regenerates
-`artifacts/g2/gpu_va_pa_map.csv` after all GPUs pass. Run artifacts are
-written under `artifacts/g2/observer/` and excluded from Git. G2 passed on
-all three GPUs on 2026-09-15 (scratch, VMM alias, and TensorRT workload
-map); see [docs/G2_VALIDATION.md](docs/G2_VALIDATION.md) and
-[tools/g2_observer/README.md](tools/g2_observer/README.md). Lookups and
-their rejection cases: `tools/g2_observer/va_pa_lookup.py --self-test`.
-
-## Survey the G3 PA-to-GDDR landscape
-
-S0 of the G3 plan audited the open timing-side-channel tooling (GPUHammer,
-GDDRHammer — pinned by commit, study-only, both unlicensed) and collected the
-verified RTX 4090 / GDDR6X platform facts and measured A6000 priors that our
-own probe will be calibrated against; see [docs/G3_SURVEY.md](docs/G3_SURVEY.md).
-
-## Calibrate the G3 timing channel (S1)
-
-```bash
-make -C tools/g3_probe all check
-CUDA_VISIBLE_DEVICES=0 tools/g3_probe/g3_timing_probe scan --file /tmp/s1.csv
-python3 tools/g3_probe/analyze_scan.py /tmp/s1.csv --mhz 2520
-```
-
-S1 passed on GPU 0 on 2026-09-16: the GDDR6X row-conflict delta is ~39 ns
-(98 cycles at a self-boosted, stable 2520 MHz), the conflict cluster is
-tight (4.4 cycles spread), and the in-page conflict offsets match the ones
-published for GA102; see [tools/g3_probe/README.md](tools/g3_probe/README.md).
-
-## Build and query the G3 empirical mapping table
-
-Solving for a closed-form PA→bank hash failed honestly (S4/S4b: the function
-is non-linear and mixes nearly all address bits, consistent with GeForge).
-G3 therefore follows GeForge's methodology and builds an **empirical mapping
-table (EMT)** from measured pairs: a 22 GiB pool (11,264 × 2 MiB pages) with
-~11.8 M timing queries per card, built on all three cards. Structure was
-identical across cards and all five validation gates passed. Table v4
-(`artifacts/g3/table_v4/`, untracked) is the canonical table G4/G5 consume.
-It covers 11,264/11,264 pool pages, and 96% of them are linked to a
-same-bank component. Row classes are probabilistic (~1%).
-
-```bash
-python3 tools/g3_probe/query_table.py --self-test
-python3 tools/g3_probe/query_table.py --table artifacts/g3/table_v4 --query 0x1ee00000 0x2ae00000
-```
-
-Every answer carries a provenance label (measured / transitive / assumed /
-unknown). PAs outside the table universe are refused, and DQ-adjacent and
-column-adjacent queries are rejected by design. See the S5 sections of
-[tools/g3_probe/README.md](tools/g3_probe/README.md).
-
-## Join the chain and inject through it (G4)
-
-`tools/g4_dualaddr/build_snapshot.py` folds one run's G1.5 registry, its G2
-VA→PA map, and table v4 into a fail-closed per-run snapshot.
-`--api g4t2` then picks sites from the GDDR side and flips them in a live,
-gated TensorRT run:
-
-```bash
-python3 tools/g4_dualaddr/build_snapshot.py --self-test
-sudo scripts/run_g2_observer_probe.sh --api g4t2 [--device N]
-```
-
-See [docs/G4_VALIDATION.md](docs/G4_VALIDATION.md) and
-[tools/g4_dualaddr/README.md](tools/g4_dualaddr/README.md).
-
-## Run a fault-injection campaign (G5 / G7)
-
-One invocation runs one frozen BER level: 100 trials by default, each XOR-holding
-B bits on device through a full evaluation pass, then restoring and
-re-verifying them. The fault model (60 % single-bit / 40 % 2- and 3-bit MCU;
-same-row = same 256 B PA block, same-bank/different-row = per-page anchor
-mask) and each workload's frozen level table live in
-[docs/G5_FAULT_MODEL.md](docs/G5_FAULT_MODEL.md) and
-`tools/g5_faultinj/fault_model.py`.
-
-```bash
-python3 tools/g5_faultinj/fault_model.py --self-test
-python3 tools/g5_faultinj/run_g5_campaign.py --self-test
-sudo scripts/run_g2_observer_probe.sh --api g5campaign --device 0 --level L3 \
-     [--workload NAME] [--trials 100] [--seed 7]
-```
-
-A new G7 workload is run in `--bootstrap` mode first to measure its resident
-bytes R. Its level table is then frozen with
-`tools/g7_prep/freeze_g7v2_workload.py` (G7 runner passthrough flags —
-`--engine`, `--sample-csv`, preprocessing — are listed in the wrapper's
-header). If the runner process dies mid-trial with a known fatal CUDA
-signature, that trial is recorded as PROCESS_FATAL and fresh gated segments
-finish the remaining trials; this happens when a flip lands in TensorRT's
-execution-context control state. Every other failure fails the level closed.
-See [tools/g5_faultinj/README.md](tools/g5_faultinj/README.md) and
-[tools/g7_prep/README.md](tools/g7_prep/README.md).
-
-Analysis and figures (run artifacts are untracked):
-
-```bash
-python3 tools/g5_faultinj/analyze_campaign.py --min-trials 100          # G5
-python3 tools/g5_faultinj/analyze_g6_attribution.py                     # G6
 python3 tools/g5_faultinj/analyze_campaign.py --root artifacts/g7/campaign \
-        --workload g7v2_imagenet1k_resnet50 --min-trials 100            # one G7 model
-/data1/luojx/miniforge3/envs/vit_fault/bin/python \
-        tools/g5_faultinj/plot_six_models.py                            # G7-v2 figure
+        --workload g7v2_imagenet1k_resnet50 --min-trials 100   # accuracy, SDC / DUE / crash per level
+python tools/g8_cache/plot_rho10_overview.py                   # six-model overview figures *
+python tools/g15_scale/accuracy.py                             # model-scale accuracy table *
+# * run in the analysis environment (numpy, matplotlib, timm)
 ```
 
-Headline results:
+| Outcome | Meaning |
+| --- | --- |
+| `BENIGN` | Every prediction identical to the clean run |
+| `SDC_NUMERIC` / `SDC_TOP1` | Silent data corruption: probabilities changed / top-1 class changed |
+| `DUE_INVALID_OUTPUT` | Detected unrecoverable error: NaN / Inf or invalid output, the trial is aborted |
+| `PROCESS_FATAL` | The CUDA context died (crash); recorded, then remaining trials continue in a new process |
 
-- **G5 (ResNet-50/RESISC45):** accuracy holds within 0.3 pp up to BER 1e-6,
-  then collapses superlinearly to 36.1 % at 1e-4. No trial produced a DUE
-  (invalid output) at any level
-  ([G6 analysis](docs/G6_ANALYSIS.md)).
-- **G7-v2 (six ImageNet-1K models, BER 1e-7…1e-5):** by 1e-5 top-1 drops
-  16–28 pp for five models. MobileNetV3-L is the most fragile (−27.8 pp) and
-  ViT-B the outlier (−6.5 pp). Across all runs, 61 PROCESS_FATAL crashes were
-  absorbed by the restart protocol with no lost trials
-  ([results](docs/G7V2_RESULTS.md)).
+<div align="right"><a href="#top">⬆ back to top</a></div>
 
-## Run the optional ResNet-50 INT8 G1.5 integration
+<a id="experiments"></a>
 
-On the reference host, the existing TensorRT/OpenCV environment, engine, and
-RESISC45 split can be reused without copying large assets:
+## 07. Reproduce Paper Results
 
-```bash
-scripts/run_g1_5_validation.sh
+| Experiment | Question | Entry point | Protocol and results |
+| --- | --- | --- | --- |
+| **CPU-side reliability** | How do host DRAM / L1D faults during engine loading damage the deployed engine? | Host stage of [`tools/g10_host_gpu`](tools/g10_host_gpu/README.md) | [G10 protocol (中文)](docs/G10_HOST_GPU_JOINT_PROTOCOL.md) |
+| **GPU-side reliability** | GDDR vs. L2 vs. joint faults across six ImageNet models | `scripts/run_g8_t4.sh <model> --mode all --rho 10` | [ρ = 10 results](docs/G8_T4_RHO10_RESULTS.md) |
+| **Joint CPU → GPU injection** | Compounding of host and GPU faults (4,200 paired trials) | `scripts/run_g10_joint.sh --device 0 --host-workers 8 --formal-only` | [G10 protocol (中文)](docs/G10_HOST_GPU_JOINT_PROTOCOL.md) |
+| **Quantization sensitivity** | INT4 / INT8 / INT16 under the same faults | `scripts/run_g8_t4.sh <model> --rho 10 --precision w4a8\|w16a8 --surface native` | [quantization comparison](docs/G9_QUANTIZATION_COMPARISON.md) |
+| **Model scale** | Does robustness change with model size within a family? | `scripts/run_g11_scale.sh --prepare-only` · `python3 tools/g15_scale/campaign.py --formal-only` | [G11 protocol](docs/G11_MODEL_SCALE_PROTOCOL_2026-11-12.md), [G15](tools/g15_scale/README.md) |
+| **Protection (ideal ECC)** | How much does single-bit correction recover? | `scripts/run_g12_ecc.sh --prepare-only` then `--formal-only` | [ECC protocol](docs/G12_IDEAL_ECC_PROTOCOL_2026-11-13.md) |
+| **ρ sensitivity** | Effect of the SRAM/DRAM upset-rate ratio (ρ = 1, 10, 100) | `scripts/run_g13_rho.sh --prepare-only` then `--formal-only` | [ρ protocol](docs/G13_RHO_SENSITIVITY_PROTOCOL_2026-11-14.md) |
+| **L1 / shared-memory scope** | Should SM-internal SRAM be injected? | [`tools/g14_l1/run_shared_pool_multi_image.sh`](tools/g14_l1/run_shared_pool_multi_image.sh) | [analysis (中文)](docs/M2D_GPU_L1_SHARED_EXPLAINED_ZH.md) |
+
+### 📈 Results at a glance
+
+<table>
+<tr>
+<td width="50%" align="center"><img src="assets/readme/results/six_models_dram_l2.png" alt="Six ImageNet models under GDDR plus L2 faults"><br><sub><b>(a) GDDR + L2 faults, six models.</b> At DRAM BER 1e-5, ViT-B keeps 45.2 % Top-1 while the other five fall to 7.6–28.3 %.</sub></td>
+<td width="50%" align="center"><img src="assets/readme/results/cpu_gpu_joint.png" alt="CPU to GPU joint fault injection versus GPU-only"><br><sub><b>(b) Joint CPU → GPU vs. GPU-only.</b> Adding host faults during engine loading drives effective Top-1 at L7 to ≤ 3.8 % for every model.</sub></td>
+</tr>
+<tr>
+<td width="50%" align="center"><img src="assets/readme/results/quantization.png" alt="INT4 INT8 INT16 under faults"><br><sub><b>(c) Numerical format.</b> INT4 collapses first (ViT-B 1.7 % at 1e-5, with 50 % DUE). INT8 is the most robust ViT-B format (45.2 %), INT16 the most robust ResNet-50 format (39.2 %).</sub></td>
+<td width="50%" align="center"><img src="assets/readme/results/ecc.png" alt="Ideal ECC on versus off"><br><sub><b>(d) Ideal ECC.</b> At 1e-5, single-bit correction restores ResNet-50 from 16.1 % to 67.4 %, DeiT-S from 28.3 % to 68.6 % and ViT-B from 45.2 % to 72.0 %.</sub></td>
+</tr>
+</table>
+
+**Further findings:**
+- **L2 can outweigh GDDR.** At DRAM BER 1e-5, ResNet-50 keeps 61.2 % with GDDR faults alone but only 23.2 % with L2 faults alone (16.1 % jointly).
+- **ρ matters strongly.** ResNet-50 drops from 53.3 % to 16.1 % to 2.2 % at ρ = 1, 10, 100.
+- **Crashes have a clear cause.** Process crashes concentrate in small TensorRT execution-context control pools, where a single flip is fatal 13–21 % of the time.
+
+<div align="right"><a href="#top">⬆ back to top</a></div>
+
+<a id="documentation"></a>
+
+## 08. Documentation
+
+<table>
+<tr>
+<td align="center" width="25%"><a href="docs/G1_ENVIRONMENT.md"><img src="assets/readme/icons/docs.png" width="36" alt=""><br><b>Installation</b></a><br><sub>Platform, drivers and build</sub></td>
+<td align="center" width="25%"><a href="tools/g5_faultinj/README.md"><img src="assets/readme/icons/docs.png" width="36" alt=""><br><b>User Guide</b></a><br><sub>Campaigns, fault model, analysis</sub></td>
+<td align="center" width="25%"><a href="GPU_SIDE_REMU_RESEARCH_PLAN.md"><img src="assets/readme/icons/docs.png" width="36" alt=""><br><b>Architecture</b></a><br><sub>Design and validation plan</sub></td>
+<td align="center" width="25%"><a href="docs/EXPERIMENT_FIGURE_GUIDE_2026-10-27.md"><img src="assets/readme/icons/docs.png" width="36" alt=""><br><b>Artifact Evaluation</b></a><br><sub>Figure-to-data guide (中文)</sub></td>
+</tr>
+</table>
+
+<details>
+<summary><b>📚 Component documentation</b></summary>
+
+| Component | Documents |
+| --- | --- |
+| Address chain | [Tensor ↔ VA (G1)](docs/G1_VALIDATION.md) · [TensorRT registry (G1.5)](docs/G1_5_VALIDATION.md) · [VA → PA observer (G2)](docs/G2_VALIDATION.md) · [PA → GDDR6X mapping (G3)](tools/g3_probe/README.md) · [dual addressing (G4)](docs/G4_VALIDATION.md) |
+| Fault injection | [fault model (G5)](docs/G5_FAULT_MODEL.md) · [attribution (G6)](docs/G6_ANALYSIS.md) · [six-model results (G7)](docs/G7V2_RESULTS.md) · [L2 cache faults (G8)](docs/G8_CACHE_FAULT_PLAN.md) |
+| Studies | [quantization (G9)](docs/G9_QUANTIZATION_COMPARISON.md) · [joint CPU → GPU (G10)](tools/g10_host_gpu/README.md) · [model scale (G11)](docs/G11_MODEL_SCALE_PROTOCOL_2026-11-12.md) · [ECC (G12)](docs/G12_IDEAL_ECC_PROTOCOL_2026-11-13.md) · [ρ (G13)](docs/G13_RHO_SENSITIVITY_PROTOCOL_2026-11-14.md) · [L1 / shared memory (G14)](tools/g14_l1/README.md) · [scale extension (G15)](tools/g15_scale/README.md) |
+| Development log | [Phase-by-phase guide and status (G1–G15)](docs/PHASES.md) |
+
+</details>
+
+<div align="right"><a href="#top">⬆ back to top</a></div>
+
+<a id="layout"></a>
+
+## 🗂️ Repository layout
+
+```text
+GPU_M2D/
+├── apps/                  # TensorRT INT8 runner with allocation registry, injector and L2 probe hooks
+├── src/  include/         # CUDA bit-flip injector, L2 residency probe, residency map, cache verification
+├── tools/
+│   ├── g2_observer/       # read-only eBPF VA → PA observer
+│   ├── g3_probe/          # GDDR6X timing side channel and empirical mapping table
+│   ├── g4_dualaddr/       # dual-addressing snapshot and gated XOR
+│   ├── g5_faultinj/       # fault model, campaign engine, analysis
+│   ├── g7_prep/           # dataset splits, ONNX export, ModelOpt Q/DQ, engine build
+│   ├── g8_cache/          # L2 residency, cache faults, figures
+│   ├── g9_intprec/        # INT4 / INT16 packed-weight engines
+│   ├── g10_host_gpu/      # joint host DRAM / L1D → GPU campaigns
+│   ├── g11_scale/ g15_scale/   # model-scale extensions
+│   ├── g12_ecc/ g13_rho/  # ECC and rho studies
+│   └── g14_l1/            # NVBit L1 / shared-memory exposure analysis
+├── scripts/               # campaign drivers and validation entry points
+├── tests/                 # C++ and Python regression tests
+├── docs/                  # protocols, validation reports, results
+├── third_party/           # REMU radiation error emulator (submodule)
+└── assets/readme/         # README figures and icons
 ```
 
-This registers both the public TensorRT I/O bindings and TensorRT-owned device
-allocations in a lifetime-aware allocation registry, injects one selected input
-Tensor bit, verifies the complete device buffer, and runs clean/injected
-inference. Internal allocations remain semantically labeled
-`TENSORRT_INTERNAL_UNKNOWN`, but are still exactly addressable by allocation ID,
-byte offset, and bit while active.
-See [docs/G1_5_VALIDATION.md](docs/G1_5_VALIDATION.md).
+Run artifacts (traces, engines, campaign outputs) are written under `artifacts/` and are not tracked.
+
+<a id="citation"></a>
+
+## 📝 Citation
+
+The accompanying paper is under double-blind review. Please cite it as:
+
+```bibtex
+@misc{m2d2027,
+  title  = {M2D: Memory-to-DNN Fault Emulation across Main Memory and Cache
+            for In-Orbit DNN Inference on COTS GPUs},
+  author = {Anonymous},
+  year   = {2027},
+  note   = {Under review}
+}
+```
+
+<a id="acknowledgements"></a>
+
+## 🙏 Acknowledgements
+
+M2D builds on [timm](https://github.com/huggingface/pytorch-image-models), [TensorRT](https://developer.nvidia.com/tensorrt) and [ModelOpt](https://github.com/NVIDIA/TensorRT-Model-Optimizer), [BCC](https://github.com/iovisor/bcc), [NVBit](https://github.com/NVlabs/NVBit) and the REMU radiation error emulator. The GDDR6X physical mapping follows the empirical-table methodology of prior GDDR rowhammer work. Evaluation uses [ImageNet-1K](https://www.image-net.org/) and [NWPU-RESISC45](https://www.tensorflow.org/datasets/catalog/resisc45).
+
+<div align="right"><a href="#top">⬆ back to top</a></div>
