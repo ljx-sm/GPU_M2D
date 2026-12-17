@@ -189,7 +189,7 @@ static HarnessConfig parse_config(int argc, char **argv)
         }
         else if (option == "--size-mib") {
             const long size_mib = required_value(argc, argv, index, option);
-            if (size_mib <= 0 || size_mib > 64)
+            if (size_mib <= 0 || size_mib > 512)
                 std::exit(EXIT_FAILURE);
             config.size_bytes = static_cast<size_t>(size_mib) * 1024ULL * 1024ULL;
         }

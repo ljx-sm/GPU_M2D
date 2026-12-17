@@ -209,8 +209,8 @@ def main() -> int:
     if os.geteuid() != 0:
         raise PermissionError("run through sudo; the CUDA child is dropped back to the invoking user")
     uid, gid = drop_to_invoking_user()
-    if args.size_mib <= 0 or args.size_mib > 64:
-        raise RuntimeError("size-mib must be in [1, 64]")
+    if args.size_mib <= 0 or args.size_mib > 512:
+        raise RuntimeError("size-mib must be in [1, 512]")
     contract, contract_hash = load_and_validate_contract(args.contract.resolve(),
                                                           DEFAULT_OPEN_SOURCE_REPO)
     test_binary = HERE / "g2_scratch_harness"

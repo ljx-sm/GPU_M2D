@@ -48,7 +48,9 @@ DEFAULT_OPEN_SOURCE_REPO = Path(
     "/data1/luojx/REMU/GPU_GDDR_addressing_reference/nvidia-open-gpu-kernel-modules-580.95.05"
 )
 
-MAX_PTES_PER_QUERY = 64
+# 256 PTEs = 512 MiB of 2 MiB pages per driver query; was 64 until the
+# G15 ViT-L/Swin-L weight allocations (293/~210 MiB) exceeded it.
+MAX_PTES_PER_QUERY = 256
 EVENT_MAP_RETURN = 1
 EVENT_PTE_HEADER = 2
 EVENT_PTE_ENTRY = 3
@@ -178,7 +180,7 @@ def build_bpf_source() -> str:
 #define EVENT_PTE_HEADER 2
 #define EVENT_PTE_ENTRY 3
 #define EVENT_FREE_RETURN 4
-#define MAX_PTES_PER_QUERY 64
+#define MAX_PTES_PER_QUERY 256
 
 struct map_call_t {
     u64 file_cookie;
