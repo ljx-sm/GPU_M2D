@@ -6,10 +6,6 @@
 
 <br>
 
-<img src="assets/readme/badges.png" alt="Platform: CPU + GPU · Fault: bit flip · Analysis: cross-layer · Models: DNN" width="74%">
-
-<br><br>
-
 [![Paper](https://img.shields.io/badge/Paper-under%20double--blind%20review-B31B1B?style=flat-square)](#citation)
 [![GPU](https://img.shields.io/badge/GPU-RTX%204090%20%C2%B7%20Ada%20AD102-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4090/)
 [![CUDA](https://img.shields.io/badge/CUDA-12.4-76B900?style=flat-square&logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-toolkit)
